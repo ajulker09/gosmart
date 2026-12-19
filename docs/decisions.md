@@ -1,0 +1,59 @@
+# Architectural Decisions
+
+This file records decisions that shape the project. Update it when a choice has meaningful long-term consequences.
+
+## 001 — npm workspaces monorepo
+
+**Status:** Accepted
+
+**Decision:** Keep the frontend, backend, and shared contracts in one repository managed by npm workspaces.
+
+**Rationale:** One install and one lockfile keep local development simple. Workspace boundaries still make ownership clear, while shared contracts can be consumed without publishing a package.
+
+## 002 — TypeScript project references
+
+**Status:** Accepted
+
+**Decision:** Use a root TypeScript build that references each workspace, with strict compiler settings in every workspace.
+
+**Rationale:** Project references provide a single type-check command and make workspace boundaries explicit. Strict checking catches mismatched assumptions early.
+
+## 003 — Shared health contract
+
+**Status:** Accepted
+
+**Decision:** Define the health endpoint response in `@gosmart/shared` and import it as a type from both applications.
+
+**Rationale:** This small, real cross-boundary contract demonstrates the purpose of the shared package without adding a schema library before runtime validation is needed.
+
+## 004 — Development proxy
+
+**Status:** Accepted
+
+**Decision:** The browser calls `/api/...`; Vite proxies these requests to Express during development.
+
+**Rationale:** Relative URLs keep frontend code independent of a local backend hostname and avoid local cross-origin setup. Production routing is deliberately deferred until deployment requirements exist.
+
+## 005 — Minimal HTTP API
+
+**Status:** Accepted
+
+**Decision:** Use Express with built-in JSON parsing and no database, authentication, AI, mapping, or additional middleware yet.
+
+**Rationale:** Express provides the requested HTTP foundation. Limiting the initial surface area makes the request flow easy to understand and avoids speculative dependencies.
+
+## 006 — Tailwind CSS through its Vite plugin
+
+**Status:** Accepted
+
+**Decision:** Integrate Tailwind CSS using the official Vite plugin and a single CSS import.
+
+**Rationale:** This is Tailwind's direct Vite integration and requires no project-specific Tailwind configuration for the current interface.
+
+## 007 — Vite's built-in React compilation
+
+**Status:** Accepted
+
+**Decision:** Compile React TSX with Vite's built-in esbuild pipeline instead of adding a React-specific transform plugin.
+
+**Rationale:** The current interface does not need plugin-provided Fast Refresh or custom Babel transforms. Vite already understands TSX, so omitting the plugin keeps the initial dependency set smaller. It can be added later if its development features become valuable.
