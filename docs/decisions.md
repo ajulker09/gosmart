@@ -57,3 +57,11 @@ This file records decisions that shape the project. Update it when a choice has 
 **Decision:** Compile React TSX with Vite's built-in esbuild pipeline instead of adding a React-specific transform plugin.
 
 **Rationale:** The current interface does not need plugin-provided Fast Refresh or custom Babel transforms. Vite already understands TSX, so omitting the plugin keeps the initial dependency set smaller. It can be added later if its development features become valuable.
+
+## 008 — Local PostgreSQL through Docker Compose
+
+**Status:** Accepted
+
+**Decision:** Run PostgreSQL 17 locally through Docker Compose, bind it only to `127.0.0.1`, and persist its data in a named Docker volume. Compose reads development credentials from the root `.env` file.
+
+**Rationale:** A single container gives developers a reproducible database version without introducing application-level database dependencies yet. The localhost-only port limits network exposure, while the named volume keeps local data across container recreation.

@@ -1,13 +1,12 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains only the project foundation: a React frontend, an Express API, and shared TypeScript contracts. AI, maps, authentication, and database connectivity are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, and local PostgreSQL infrastructure. AI, maps, authentication, and application-level database connectivity are intentionally not implemented yet.
 
 ## Prerequisites
 
 - Node.js 24 or newer (developed with 25.2.0)
 - npm 11 or newer (developed with 11.6.2)
-
-Docker is not needed for this module.
+- Docker with Docker Compose
 
 ## Setup
 
@@ -19,9 +18,36 @@ cp .env.example .env
 npm run dev
 ```
 
-The environment file is optional while using the default ports. Both development servers read the root file when it is present. Open `http://localhost:5173`. The page should report that the backend is connected. The API health endpoint is available directly at `http://localhost:3001/api/health`.
+The frontend and API can use their default ports without an environment file. Both development servers read the root file when it is present, and the local database configuration described below requires it. Open `http://localhost:5173`. The page should report that the backend is connected. The API health endpoint is available directly at `http://localhost:3001/api/health`.
 
 The Vite development server forwards browser requests beginning with `/api` to Express. This avoids cross-origin configuration during local development and gives the frontend a stable relative API URL.
+
+## Local database
+
+Copy `.env.example` to `.env` before starting PostgreSQL. The checked-in credentials are development-only placeholders and must not be used in a shared or deployed environment.
+
+Start PostgreSQL in the background:
+
+```bash
+docker compose up -d postgres
+```
+
+Check the container status and verify that PostgreSQL accepts connections:
+
+```bash
+docker compose ps postgres
+docker compose exec postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+The service is healthy when `docker compose ps postgres` reports `healthy` and `pg_isready` reports `accepting connections`. PostgreSQL is available to local tools at `localhost:5432`; it is not exposed on external network interfaces.
+
+Stop the database container:
+
+```bash
+docker compose down
+```
+
+The named `postgres_data` volume preserves database files when the container is stopped or removed.
 
 ## Commands
 
@@ -39,6 +65,7 @@ Production output is written to each workspace's `dist` directory. Vite's `previ
 - `apps/web` — React user interface, built by Vite and styled with Tailwind CSS
 - `apps/api` — Express HTTP API
 - `packages/shared` — types shared across application boundaries
+- `compose.yaml` — local PostgreSQL development infrastructure
 - `docs` — architectural decisions and development documentation
 
 See [docs/decisions.md](docs/decisions.md) for why the foundation is structured this way.
