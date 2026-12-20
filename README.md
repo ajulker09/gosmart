@@ -64,11 +64,26 @@ docker compose down
 
 The named `postgres_data` volume preserves database files when the container is stopped or removed.
 
+## Automated testing
+
+Automated tests run against the isolated `gosmart_test` PostgreSQL database on `localhost:5433`; they never clean or mutate the development database on port 5432. The test runner starts the test container, applies committed migrations, checks the database name and URL safety guards, and prints every test name through Vitest's verbose reporter.
+
+Run the complete suite once or in watch mode:
+
+```bash
+npm test
+npm run test:watch
+```
+
+The root type-check command also checks test TypeScript. See [docs/testing.md](docs/testing.md) for isolation, coverage, CI, and teardown details.
+
 ## Commands
 
 ```bash
 npm run dev        # Run the API and frontend together with file watching
 npm run typecheck  # Type-check all TypeScript projects
+npm test           # Run all automated tests against isolated PostgreSQL
+npm run test:watch # Run automated tests in watch mode
 npm run build      # Build shared contracts, API, and frontend
 npm run start -w @gosmart/api  # Run the already-built API
 npm run prisma:validate -w @gosmart/api  # Validate the Prisma schema

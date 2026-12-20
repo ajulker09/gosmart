@@ -83,3 +83,11 @@ This file records decisions that shape the project. Update it when a choice has 
 **Rationale:** The design keeps the assessment scope achievable while preserving clear ownership, privacy boundaries, and future product behavior. One active session of each kind removes premature multi-session complexity. Dynamic preference categories support evolving user needs, while explicit intent and confirmation are required before later AI orchestration persists conversational preferences.
 
 The design was developed collaboratively in an interactive AI-assisted discussion. The project owner reviewed and approved the scope reduction, temporary conversation retention, preference-management approach, dynamic categories, and explicit preference-intent requirement. Database constraints are implemented now; cleanup workflows, confirmation UX, authentication, orchestration, and navigation behavior are deferred.
+
+## 011 — Real isolated PostgreSQL for integration tests
+
+**Status:** Accepted
+
+**Decision:** Run database and API integration tests against a dedicated PostgreSQL 17 test service and apply the same committed migrations used by development. Require an `_test` database suffix and reject the development URL before any test cleanup.
+
+**Rationale:** A real PostgreSQL instance verifies native enums, JSONB, foreign keys, indexes, cascades, and manual check constraints that an in-memory substitute would not reproduce faithfully. A separate port, temporary data filesystem, URL guards, per-test cleanup, and explicit connection teardown protect development data while keeping tests repeatable locally and in CI.

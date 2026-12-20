@@ -31,3 +31,10 @@ export function getPrismaClient(): PrismaClient {
 
   return prismaClient;
 }
+
+export async function disconnectPrismaClient(): Promise<void> {
+  if (prismaClient) {
+    await prismaClient.$disconnect();
+    prismaClient = undefined;
+  }
+}
