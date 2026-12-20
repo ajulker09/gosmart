@@ -36,7 +36,7 @@ This file records decisions that shape the project. Update it when a choice has 
 
 ## 005 — Minimal HTTP API
 
-**Status:** Accepted
+**Status:** Superseded in part by decisions 009 and 010
 
 **Decision:** Use Express with built-in JSON parsing and no database, authentication, AI, mapping, or additional middleware yet.
 
@@ -73,3 +73,13 @@ This file records decisions that shape the project. Update it when a choice has 
 **Decision:** Use Prisma 7 with its PostgreSQL driver adapter in the API workspace. Generate the client inside the API source tree, exclude generated code from version control, and create one client lazily for reuse by backend requests.
 
 **Rationale:** Prisma 7 requires a driver adapter for direct PostgreSQL connections. Lazy client creation preserves the existing database-independent health endpoint when database configuration is missing, while a singleton avoids creating a connection pool per request. Generating during install and API builds keeps generated code synchronized without committing it.
+
+## 010 — Registered-user planning and trip schema
+
+**Status:** Accepted
+
+**Decision:** Model registered users, separate one-per-user authentication and planning sessions, retained trips with uniformly represented stops, structured routing preferences, flexible personal preferences, and user-independent evaluation events. Store temporary planning context as PostgreSQL JSONB and do not retain permanent conversation history.
+
+**Rationale:** The design keeps the assessment scope achievable while preserving clear ownership, privacy boundaries, and future product behavior. One active session of each kind removes premature multi-session complexity. Dynamic preference categories support evolving user needs, while explicit intent and confirmation are required before later AI orchestration persists conversational preferences.
+
+The design was developed collaboratively in an interactive AI-assisted discussion. The project owner reviewed and approved the scope reduction, temporary conversation retention, preference-management approach, dynamic categories, and explicit preference-intent requirement. Database constraints are implemented now; cleanup workflows, confirmation UX, authentication, orchestration, and navigation behavior are deferred.

@@ -7,3 +7,140 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum TripStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum StopType {
+  ORIGIN
+  WAYPOINT
+  DESTINATION
+}
+
+enum StopStatus {
+  PENDING
+  VISITED
+  SKIPPED
+}
+
+enum EvaluationEventType {
+  MODEL_CALL
+  TOOL_CALL
+  VALIDATION
+  REQUEST_OUTCOME
+}
+
+enum EvaluationStatus {
+  SUCCESS
+  FAILURE
+  TIMEOUT
+}
+
+model User {
+  userId              String               @id @default(uuid()) @db.Uuid
+  name                String               @db.VarChar(100)
+  email               String               @unique @db.VarChar(254)
+  passwordHash        String
+  createdAt           DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @db.Timestamptz(6)
+  session             Session?
+  planningSession     PlanningSession?
+  trips               Trip[]
+  routingPreference   RoutingPreference?
+  personalPreferences PersonalPreference[]
+}
+
+model Session {
+  sessionId String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  tokenHash String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  expiresAt DateTime @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+}
+
+model PlanningSession {
+  planningSessionId String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @db.Uuid
+  context           Json     @db.JsonB
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(6)
+  expiresAt         DateTime @default(dbgenerated("(now() + interval '24 hours')")) @db.Timestamptz(6)
+  user              User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+}
+
+model Trip {
+  tripId                   String     @id @default(uuid()) @db.Uuid
+  userId                   String     @db.Uuid
+  status                   TripStatus @default(PLANNED)
+  totalDistanceMeters      Int
+  estimatedDurationSeconds Int
+  arrivalDeadline          DateTime?  @db.Timestamptz(6)
+  constraints              Json?      @db.JsonB
+  createdAt                DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime   @updatedAt @db.Timestamptz(6)
+  completedAt              DateTime?  @db.Timestamptz(6)
+  user                     User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  stops                    Stop[]
+
+  @@index([userId, createdAt])
+}
+
+model Stop {
+  stopId                   String     @id @default(uuid()) @db.Uuid
+  tripId                   String     @db.Uuid
+  position                 Int
+  type                     StopType
+  name                     String
+  address                  String?
+  latitude                 Float      @db.DoublePrecision
+  longitude                Float      @db.DoublePrecision
+  providerPlaceId          String?
+  estimatedDurationSeconds Int
+  status                   StopStatus @default(PENDING)
+  trip                     Trip       @relation(fields: [tripId], references: [tripId], onDelete: Cascade)
+
+  @@unique([tripId, position])
+}
+
+model RoutingPreference {
+  preferenceId String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @db.Uuid
+  avoidHighways Boolean @default(false)
+  avoidTolls    Boolean @default(false)
+  avoidFerries  Boolean @default(false)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+  user          User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+}
+
+model PersonalPreference {
+  preferenceId String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  category     String
+  preference   String
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+  user         User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId, category])
+}
+
+model EvaluationEvent {
+  eventId       String              @id @default(uuid()) @db.Uuid
+  requestId     String              @db.Uuid
+  eventType     EvaluationEventType
+  operationName String
+  status        EvaluationStatus
+  latencyMs     Int
+  inputTokens   Int?
+  outputTokens  Int?
+  estimatedCost Decimal?            @db.Decimal(12, 6)
+  errorCode     String?
+  createdAt     DateTime            @default(now()) @db.Timestamptz(6)
+
+  @@index([requestId, createdAt])
+}

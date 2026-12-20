@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, and a minimal Prisma database connectivity check. AI, maps, authentication, and application data models are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the initial application database schema, and a Prisma connectivity check. Authentication endpoints, AI orchestration, maps, and navigation workflows are intentionally not implemented yet.
 
 ## Prerequisites
 
@@ -72,6 +72,7 @@ npm run typecheck  # Type-check all TypeScript projects
 npm run build      # Build shared contracts, API, and frontend
 npm run start -w @gosmart/api  # Run the already-built API
 npm run prisma:validate -w @gosmart/api  # Validate the Prisma schema
+npm exec -w @gosmart/api -- prisma migrate deploy  # Apply pending migrations
 ```
 
 Production output is written to each workspace's `dist` directory. Vite's `preview` command only previews the frontend build; production deployment and API routing are future concerns.
@@ -84,4 +85,4 @@ Production output is written to each workspace's `dist` directory. Vite's `previ
 - `compose.yaml` — local PostgreSQL development infrastructure
 - `docs` — architectural decisions and development documentation
 
-See [docs/decisions.md](docs/decisions.md) for why the foundation is structured this way.
+See [docs/database-design.md](docs/database-design.md) for the schema and [docs/decisions.md](docs/decisions.md) for architectural decisions.
