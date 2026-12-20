@@ -4,7 +4,7 @@ GoSmart is being developed with AI assistance. This record makes that collaborat
 
 ## Current module
 
-AI assistance was used to scaffold the initial monorepo, write configuration and documentation, implement the application health-check flow, add the local PostgreSQL Compose infrastructure, and run verification commands.
+AI assistance was used to scaffold the initial monorepo, write configuration and documentation, implement the application health-check flow, add the local PostgreSQL Compose infrastructure, integrate Prisma for a database connectivity check, and run verification commands.
 
 The project owner remains responsible for reviewing the generated code, understanding architectural choices, approving changes, and deciding what enters version control. No Git commit was created automatically.
 

@@ -65,3 +65,11 @@ This file records decisions that shape the project. Update it when a choice has 
 **Decision:** Run PostgreSQL 17 locally through Docker Compose, bind it only to `127.0.0.1`, and persist its data in a named Docker volume. Compose reads development credentials from the root `.env` file.
 
 **Rationale:** A single container gives developers a reproducible database version without introducing application-level database dependencies yet. The localhost-only port limits network exposure, while the named volume keeps local data across container recreation.
+
+## 009 — Prisma with the PostgreSQL driver adapter
+
+**Status:** Accepted
+
+**Decision:** Use Prisma 7 with its PostgreSQL driver adapter in the API workspace. Generate the client inside the API source tree, exclude generated code from version control, and create one client lazily for reuse by backend requests.
+
+**Rationale:** Prisma 7 requires a driver adapter for direct PostgreSQL connections. Lazy client creation preserves the existing database-independent health endpoint when database configuration is missing, while a singleton avoids creating a connection pool per request. Generating during install and API builds keeps generated code synchronized without committing it.

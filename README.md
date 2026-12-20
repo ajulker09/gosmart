@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, and local PostgreSQL infrastructure. AI, maps, authentication, and application-level database connectivity are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, and a minimal Prisma database connectivity check. AI, maps, authentication, and application data models are intentionally not implemented yet.
 
 ## Prerequisites
 
@@ -41,6 +41,21 @@ docker compose exec postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES
 
 The service is healthy when `docker compose ps postgres` reports `healthy` and `pg_isready` reports `accepting connections`. PostgreSQL is available to local tools at `localhost:5432`; it is not exposed on external network interfaces.
 
+With PostgreSQL running, start the application and verify Prisma connectivity from another terminal:
+
+```bash
+npm run dev
+curl --fail http://localhost:3001/api/health/db
+```
+
+A successful check returns:
+
+```json
+{"status":"ok","database":"connected"}
+```
+
+If PostgreSQL is unavailable or `DATABASE_URL` is invalid, the endpoint returns HTTP `503` with a generic response that does not expose connection details. The existing `GET /api/health` endpoint remains independent of the database.
+
 Stop the database container:
 
 ```bash
@@ -56,6 +71,7 @@ npm run dev        # Run the API and frontend together with file watching
 npm run typecheck  # Type-check all TypeScript projects
 npm run build      # Build shared contracts, API, and frontend
 npm run start -w @gosmart/api  # Run the already-built API
+npm run prisma:validate -w @gosmart/api  # Validate the Prisma schema
 ```
 
 Production output is written to each workspace's `dist` directory. Vite's `preview` command only previews the frontend build; production deployment and API routing are future concerns.
@@ -63,7 +79,7 @@ Production output is written to each workspace's `dist` directory. Vite's `previ
 ## Workspaces
 
 - `apps/web` — React user interface, built by Vite and styled with Tailwind CSS
-- `apps/api` — Express HTTP API
+- `apps/api` — Express HTTP API and Prisma client configuration
 - `packages/shared` — types shared across application boundaries
 - `compose.yaml` — local PostgreSQL development infrastructure
 - `docs` — architectural decisions and development documentation
