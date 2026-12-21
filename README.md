@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the initial application database schema, cookie-backed authentication, an interactive map, one-shot GPS positioning, place search, and route calculation. AI orchestration, live navigation, and trip persistence are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the application database schema, cookie-backed authentication, an interactive map, one-shot GPS positioning, place search, route calculation, live navigation, and saved-trip history. AI orchestration is intentionally not implemented yet.
 
 ## Prerequisites
 
@@ -29,6 +29,8 @@ Set `VITE_GEOAPIFY_MAP_API_KEY` in the root `.env` file before starting the fron
 Set the separate `GEOAPIFY_API_KEY` for backend autocomplete and geocoding. It is read only by Express and is never returned to the browser. In deployed environments, restrict this server credential by the API server's outbound IP where possible. Restart the API after changing it.
 
 After signing in, `/dashboard` displays an interactive map centered on St. John's, Newfoundland. Mouse, touch, keyboard, zoom, compass, fullscreen, and scale controls are provided by MapLibre. OSM Bright shows parks and land use at the city view, detailed building footprints at closer zooms, and progressively more businesses, universities, services, and other points of interest from zooms 14 through 16. Geoapify and its data-provider attribution remain visible in the map corner.
+
+On desktop, the dashboard uses a Google Maps-inspired split layout: the map occupies roughly 70% of the available width and a separately scrollable planning panel occupies the remaining 30%. The panel keeps Directions and the future AI Chat surface in mounted tabs so selected locations, waypoints, route results, and partially entered search text survive tab changes. On smaller screens, the map is stacked above the panel. **History** opens saved trips in the planning panel. Settings is currently a navigation placeholder; the profile menu displays the authenticated identity and sign-out action. AI Chat is intentionally disabled until the AI orchestration module is implemented.
 
 ### Location and manual origin
 
@@ -72,7 +74,43 @@ Example body:
 }
 ```
 
-The endpoint accepts up to eight ordered intermediate waypoints, is limited to 20 requests per authenticated client per minute, and times out upstream calculations after ten seconds. Responses contain provider-independent `MultiLineString` geometry, metres, seconds, legs, and turn-by-turn instructions. Requests require the authenticated session cookie and a trusted application origin. No route or selected location is persisted.
+The endpoint accepts up to eight ordered intermediate waypoints, is limited to 20 requests per authenticated client per minute, and times out upstream calculations after ten seconds. Responses contain provider-independent `MultiLineString` geometry, metres, seconds, legs, and turn-by-turn instructions. Requests require the authenticated session cookie and a trusted application origin. Route geometry is kept in browser memory. A calculated trip is stored only when you explicitly save it.
+
+### Live navigation
+
+After calculating a route, select **Start navigation** to begin continuous browser GPS updates. GoSmart updates the blue position marker, remaining distance, estimated time, and upcoming instruction. During navigation the map draws only the remaining blue route, keeps the camera centred on the moving marker, and shows a directional arrow rotated to the direction of movement. When the browser does not report a heading, the direction is derived from consecutive positions. Select **End navigation** to stop the browser location watch immediately. Tracking also stops on permission denial or when the dashboard unmounts. Location samples remain only in memory and are never persisted.
+
+Three consecutive accurate samples more than 60 metres from the route trigger recalculation through the existing authenticated route endpoint. A 20-second cooldown limits repeated recalculations, obsolete requests are aborted, and already-visited intermediate stops are excluded while unvisited stops retain their original order.
+
+Where a route travels the same road more than once, such as entering and leaving an intermediate stop, progress follows the portion that continues from the previous position so the remaining route keeps shrinking. An intermediate stop is reached when the position is within the arrival distance or route progress has completed that stop's leg. The destination is reached when the position is near the selected destination or near the end of the routed road after at least 98% of the route has been travelled. This accounts for routing providers that snap a destination to a nearby road.
+
+Development builds include a **Development driving simulator** beneath the Start button. Enable it before starting navigation, adjust its speed, and choose **Simulate wrong turn** to demonstrate rerouting on a laptop. The wrong turn requests a driving route to a point beside the current position, so the simulated deviation follows road geometry. After automatic rerouting, the simulator continues along the recalculated route. Simulator controls are omitted from production builds.
+
+### Saved trips and history
+
+After calculating a route, select **Save this trip** to store its origin, ordered intermediate stops, destination, distance, and estimated duration. Saving is explicit; calculating a route does not create a trip. Each save includes a confirmation key that is unique per user, so repeated or concurrent submissions of the same confirmation create one trip.
+
+Starting navigation marks a saved trip `IN_PROGRESS` and marks its origin visited. Reaching an intermediate stop marks that stop `VISITED`. Reaching the destination marks the trip `COMPLETED` and marks its stops visited. Ending navigation before arrival marks a planned or in-progress trip `CANCELLED`. Starting navigation again on a completed or cancelled trip returns that same trip to `IN_PROGRESS` and resets its later stops to `PENDING`.
+
+**History** lists the signed-in user's saved trips, newest first, with status, distance, duration, and visited intermediate stops. **Reopen** restores the locations, recalculates the route, and keeps the trip associated with the saved record, so the save action stays unavailable and no duplicate is created. **Delete** asks for confirmation before removing the trip and its stops.
+
+Trip endpoints require authentication, and state-changing requests require a trusted origin:
+
+```text
+GET    /api/trips
+POST   /api/trips
+GET    /api/trips/:tripId
+PATCH  /api/trips/:tripId
+DELETE /api/trips/:tripId
+```
+
+Apply pending migrations to an existing development database without deleting its data:
+
+```bash
+npm exec -w @gosmart/api -- prisma migrate deploy
+```
+
+Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`. Unexpected failures return a generic JSON error without stack traces or database details.
 
 To verify the map manually:
 
@@ -83,11 +121,16 @@ To verify the map manually:
 5. Select **Get directions** and confirm the blue route, distance, travel time, and instructions appear.
 6. Add an intermediate stop, calculate again, and confirm the stop marker and multi-leg route are shown in the selected order.
 7. Change a selected location and confirm the previous route disappears.
-8. Select **My location**, respond to the browser prompt, and confirm the blue marker, accuracy circle, reverse-geocoded label, and recentering behavior.
-9. Select **Choose origin**, click another map position, and confirm the marker moves without persisting the coordinates after a refresh.
-10. Temporarily remove the public map variable and restart Vite to confirm the credential guidance is shown instead of a broken map.
+8. Calculate a route, enable the development simulator, select **Start navigation**, and confirm the position, remaining distance, ETA, and upcoming instruction update.
+9. Select **Save this trip**, then enable **Simulate wrong turn** and confirm the deviation follows a road, **Route updated** appears, and movement continues along the recalculated route.
+10. Continue to the intermediate stop and destination. Confirm the remaining route shrinks, the camera follows the marker, the arrow turns with movement, and **Destination reached** appears.
+11. Open **History** and confirm the trip is `COMPLETED` with the intermediate stop marked visited. Reopen it and confirm it remains saved without another save action.
+12. Delete the trip, cancel the confirmation once, then confirm deletion and confirm History shows **No saved trips yet.**
+13. Select **My location**, respond to the browser prompt, and confirm the blue marker, accuracy circle, reverse-geocoded label, and recentering behavior.
+14. Select **Choose origin**, click another map position, and confirm the marker moves without persisting the coordinates after a refresh.
+15. Temporarily remove the public map variable and restart Vite to confirm the credential guidance is shown instead of a broken map.
 
-Automated map tests replace MapLibre with an in-process mock. Place and route tests mock Geoapify and browser API responses. They verify configuration, controls, markers, debounce behavior, provider normalization, ordered stopovers, route geometry, summaries, validation, stale-route invalidation, safe failures, and cleanup without contacting Geoapify.
+Automated map tests replace MapLibre with an in-process mock. Place, route, GPS, live-navigation, and trip tests mock Geoapify and browser API responses where external calls would otherwise occur. They verify configuration, controls, markers, debounce behavior, provider normalization, ordered stopovers, route geometry, navigation progress, sustained off-route rerouting, simulator behavior, trip persistence, safe failures, and cleanup without contacting Geoapify. Trip API tests use the isolated test database.
 
 ## Local database
 

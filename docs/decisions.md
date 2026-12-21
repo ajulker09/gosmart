@@ -149,3 +149,41 @@ Search, directions, route rendering, and planning controls remain outside this s
 **Decision:** Calculate driving routes through an authenticated server endpoint backed by an injected `RoutingProvider` and a provider-independent `RouteService`. The API accepts origin, destination, and up to eight ordered intermediate coordinates; validates both request and Geoapify response structures with Zod; and returns normalized `MultiLineString` geometry, metre/second totals, legs, and instructions. Intermediate points use Geoapify's default stopover behavior, and their supplied order is preserved. The frontend stores route results only in component memory and invalidates them whenever any selected location or stop order changes.
 
 **Rationale:** Keeping the API key, provider response parsing, timeout, and rate limit on the server prevents credential exposure and gives future AI orchestration a stable route-calculation service rather than direct provider access. Preserving explicit order makes user intent predictable and avoids introducing automatic optimization. A blue MapLibre line with a white casing remains legible over the existing basemap. Live navigation, background location tracking, route persistence, traffic updates, AI tool invocation, and waypoint optimization remain deferred.
+
+## 019 — Persistent split dashboard with mounted tool tabs
+
+**Decision:** Use a viewport-height 70/30 map-and-panel grid on desktop and a contained vertical stack on mobile. Keep route/search state in `DashboardPage`, outside both tool tabs, and keep the AI Chat and Directions panels mounted while hiding the inactive panel. The directions panel owns its own scrolling area; the map remains independently interactive. The AI Chat surface contains only disabled placeholder controls.
+
+**Rationale:** Separating spatial context from planning controls follows familiar navigation-app patterns and gives directions enough vertical space without covering the map. Mounted tabs preserve route results, ordered stops, selected locations, and field state during tab switches. The responsive stack avoids squeezing either surface on phones. At the time of this decision, History, Settings, chat messages, and AI behavior remained visual placeholders. Decision 022 adds saved-trip history. Settings, chat messages, and AI behavior remain placeholders.
+
+## 020 — Ephemeral browser-driven live navigation
+
+**Status:** Accepted
+
+**Decision:** Start continuous positioning only after the user selects **Start navigation**, using `watchPosition()` with high accuracy and stopping the watch on explicit end, permission denial, or component unmount. Project each validated sample onto the normalized route geometry to estimate route progress, remaining distance, proportional ETA, the next instruction, and completed legs. Treat three consecutive samples more than 60 metres from the route (or outside the reported accuracy radius) as sustained off-route travel. Reroute from the latest position no more than once every 20 seconds, abort in-flight work when navigation ends, and include only unvisited waypoints. Keep all samples and navigation state in memory.
+
+**Rationale:** Browser geolocation is the only required runtime capability and the existing authenticated routing service remains the single route authority. Requiring sustained deviation avoids reacting to ordinary GPS noise, while accuracy-aware thresholds, cooldowns, and abort signals limit provider traffic. The current provider-independent contract does not include maneuver coordinates, so progress maps cumulative leg and instruction distances proportionally onto route geometry; this is suitable for Stage 5 but is not lane-level guidance. A development-only simulator follows the same state path as GPS, with adjustable speed, allowing deterministic laptop demonstrations without shipping simulator controls in production.
+
+## 021 — Navigation camera, direction, and arrival
+
+**Status:** Accepted
+
+**Decision:** During navigation, draw the remaining route without fitting its bounds, and let position updates centre the camera on the moving marker. Show a directional arrow on that marker using the reported heading, or a bearing calculated from consecutive movement when heading is unavailable. Keep the previous direction when movement is too small to establish a new one. When route geometry overlaps itself, choose the nearby projection that continues from the previous progress. Detect intermediate-stop arrival from proximity or completed route legs, and detect destination arrival from proximity to the selected destination or to the end of the routed geometry after 98% of the route. The development wrong turn follows a route requested from the routing provider, and after rerouting the simulator follows the recalculated route.
+
+**Rationale:** Repeatedly fitting the remaining route fought the camera movement that follows the marker. Road snapping can place the end of a route away from the selected place, so arrival based only on the selected coordinates could leave navigation active at the route end. Overlapping inbound and outbound roads at a stop could otherwise match an earlier segment and make the remaining route grow again. Requesting the wrong-turn path from the routing provider keeps the simulated deviation on roads.
+
+## 022 — Explicit saved trips with idempotent confirmation
+
+**Status:** Accepted
+
+**Decision:** Save a calculated trip only through an explicit user action. Store ordered stops with the trip in one transaction. Give each confirmation a client-generated UUID stored as nullable `Trip.confirmationKey`, unique together with `userId`. Repeated requests with the same key return the existing trip, including when concurrent requests race on the unique constraint. Reopening a trip from History keeps that saved association. Allow completed and cancelled trips to return to `IN_PROGRESS` when navigation restarts, and reset later stop statuses for the new attempt. Persist visited intermediate stops while a trip is in progress. Require confirmation in the History panel before deletion. Scope every trip read, update, and deletion to the authenticated owner.
+
+**Rationale:** Explicit saving avoids storing routes the user only inspected. The unique confirmation key prevents duplicate records from retries and concurrent submissions without adding a separate idempotency service. Restarting the same saved trip avoids creating another history entry. The existing stop status values support recording intermediate-stop progress. Confirmation before deletion protects saved history from accidental removal.
+
+## 023 — Safe JSON API errors
+
+**Status:** Accepted
+
+**Decision:** Return JSON errors for unmatched `/api` routes, malformed or oversized request bodies, and unhandled failures. Return a generic message for unexpected errors and log only a fixed failure description. Catch failures in the trip-list handler and return a generic unavailable response.
+
+**Rationale:** Express otherwise returns HTML error pages that can include stack traces, source paths, and database details. Consistent JSON responses keep internal implementation details out of client responses.
