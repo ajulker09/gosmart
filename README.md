@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the initial application database schema, and a Prisma connectivity check. Authentication endpoints, AI orchestration, maps, and navigation workflows are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the initial application database schema, and cookie-backed authentication across the API and frontend. AI orchestration, maps, trip planning, and the complete dashboard are intentionally not implemented yet.
 
 ## Prerequisites
 
@@ -18,7 +18,7 @@ cp .env.example .env
 npm run dev
 ```
 
-The frontend and API can use their default ports without an environment file. Both development servers read the root file when it is present, and the local database configuration described below requires it. Open `http://localhost:5173`. The page should report that the backend is connected. The API health endpoint is available directly at `http://localhost:3001/api/health`.
+The frontend and API can use their default ports without an environment file. Both development servers read the root file when it is present, and the local database configuration described below requires it. Open `http://localhost:5173`; unauthenticated visitors are directed to login. The API health endpoint is available directly at `http://localhost:3001/api/health`.
 
 The Vite development server forwards browser requests beginning with `/api` to Express. This avoids cross-origin configuration during local development and gives the frontend a stable relative API URL.
 
@@ -64,9 +64,67 @@ docker compose down
 
 The named `postgres_data` volume preserves database files when the container is stopped or removed.
 
+## Authentication API
+
+Authentication uses registered accounts and one active server-side session per user. Passwords must contain 12–128 characters and are stored only as Argon2id hashes. Email addresses are trimmed and converted to lowercase. Sessions last seven days by default; set `SESSION_LIFETIME_SECONDS` to a value from 300 through 2,592,000 seconds to change the lifetime.
+
+Session tokens are returned only in the `gosmart_session` cookie. The cookie is HTTP-only, `SameSite=Lax`, host-only, scoped to `/`, and marked `Secure` when `NODE_ENV=production`. State-changing authentication requests must include an `Origin` or `Referer` matching `APP_ORIGIN`.
+
+Register and retain the returned cookie:
+
+```bash
+curl -i -c /tmp/gosmart-cookies.txt \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Ada Lovelace","email":"ada@example.com","password":"correct-horse-battery-staple"}' \
+  http://localhost:3001/api/auth/register
+```
+
+Successful registration returns HTTP `201`:
+
+```json
+{"user":{"userId":"<uuid>","name":"Ada Lovelace","email":"ada@example.com"}}
+```
+
+Login replaces any previous session atomically:
+
+```bash
+curl -i -c /tmp/gosmart-cookies.txt \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"ada@example.com","password":"correct-horse-battery-staple"}' \
+  http://localhost:3001/api/auth/login
+```
+
+Read the authenticated identity or log out:
+
+```bash
+curl -b /tmp/gosmart-cookies.txt http://localhost:3001/api/auth/me
+
+curl -i -b /tmp/gosmart-cookies.txt \
+  -H 'Origin: http://localhost:5173' \
+  -X POST http://localhost:3001/api/auth/logout
+```
+
+`GET /api/auth/me` returns the same public user shape. Logout returns HTTP `204`, deletes the database session, and expires the cookie. Authentication responses never include password hashes, session-token hashes, or raw session tokens in JSON. Registration is limited to 10 attempts and login to 20 attempts per IP per 15 minutes.
+
+### Frontend authentication flow
+
+React Router provides `/login`, `/register`, and the protected temporary `/dashboard`. The authentication context restores the session through `GET /api/auth/me` before rendering protected content. Authenticated visitors are redirected away from login and registration; expired or invalid sessions return to login. The browser owns the HTTP-only cookie—frontend code stores neither passwords nor session tokens in web storage. The light, Material-inspired component system uses GoSmart's blue branding and leaves a clear dashboard surface for the future map and trip-planning interface.
+
+To verify in a browser:
+
+1. Start PostgreSQL with `docker compose up -d postgres`.
+2. Apply migrations with `npm exec -w @gosmart/api -- prisma migrate deploy`.
+3. Start both workspaces with `npm run dev`.
+4. Open `http://localhost:5173/register` and create an account.
+5. Confirm the temporary dashboard greets you, then refresh to verify session restoration.
+6. Sign out and confirm the protected dashboard redirects to login.
+7. Sign in again at `http://localhost:5173/login`.
+
 ## Automated testing
 
-Automated tests run against the isolated `gosmart_test` PostgreSQL database on `localhost:5433`; they never clean or mutate the development database on port 5432. The test runner starts the test container, applies committed migrations, checks the database name and URL safety guards, and prints every test name through Vitest's verbose reporter.
+Backend automated tests run against the isolated `gosmart_test` PostgreSQL database on `localhost:5433`; they never clean or mutate the development database on port 5432. Frontend tests use Testing Library with jsdom and mocked relative API responses. The root command runs both suites and prints every test name through Vitest's verbose reporter.
 
 Run the complete suite once or in watch mode:
 
@@ -75,7 +133,7 @@ npm test
 npm run test:watch
 ```
 
-The root type-check command also checks test TypeScript. See [docs/testing.md](docs/testing.md) for isolation, coverage, CI, and teardown details.
+The root type-check command also checks test TypeScript. See [docs/testing.md](docs/testing.md) for isolation, database/authentication coverage, CI, and teardown details.
 
 ## Commands
 
@@ -94,7 +152,7 @@ Production output is written to each workspace's `dist` directory. Vite's `previ
 
 ## Workspaces
 
-- `apps/web` — React user interface, built by Vite and styled with Tailwind CSS
+- `apps/web` — React Router interface, authentication context, and Tailwind CSS pages
 - `apps/api` — Express HTTP API and Prisma client configuration
 - `packages/shared` — types shared across application boundaries
 - `compose.yaml` — local PostgreSQL development infrastructure

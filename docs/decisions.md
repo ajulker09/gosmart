@@ -20,7 +20,7 @@ This file records decisions that shape the project. Update it when a choice has 
 
 ## 003 — Shared health contract
 
-**Status:** Accepted
+**Status:** Superseded in part by decision 013
 
 **Decision:** Define the health endpoint response in `@gosmart/shared` and import it as a type from both applications.
 
@@ -91,3 +91,31 @@ The design was developed collaboratively in an interactive AI-assisted discussio
 **Decision:** Run database and API integration tests against a dedicated PostgreSQL 17 test service and apply the same committed migrations used by development. Require an `_test` database suffix and reject the development URL before any test cleanup.
 
 **Rationale:** A real PostgreSQL instance verifies native enums, JSONB, foreign keys, indexes, cascades, and manual check constraints that an in-memory substitute would not reproduce faithfully. A separate port, temporary data filesystem, URL guards, per-test cleanup, and explicit connection teardown protect development data while keeping tests repeatable locally and in CI.
+
+## 012 — Cookie-backed server sessions
+
+**Status:** Accepted
+
+**Decision:** Authenticate registered users with Argon2id password hashes and one database-backed session per user. Send a cryptographically random session token only through an HTTP-only, host-only, `SameSite=Lax` cookie; store only its SHA-256 lookup hash. Replace the previous session atomically on login and use exact configured-origin checks for state-changing authentication requests.
+
+**Rationale:** Server-side sessions make logout, expiration, and single-session invalidation explicit. Argon2id is purpose-built for password storage, while high-entropy session tokens need a fast one-way lookup hash rather than password hashing. SameSite cookies, production-only `Secure`, exact `Origin`/`Referer` validation, bounded JSON input, Zod validation, and per-IP rate limits provide layered protection without adding frontend or multi-session complexity.
+
+The default lifetime is seven days and can be configured from five minutes through 30 days. Session renewal, password reset, email verification, multi-factor authentication, and distributed rate-limit storage are deferred until their product or deployment requirements are defined.
+
+## 013 — Frontend authentication state and routing
+
+**Status:** Accepted
+
+**Decision:** Use React Router for public and protected routes, and one React context as the client-side source of authenticated user identity and session-check status. Restore identity from `GET /api/auth/me` before rendering protected content and keep frontend API types local with runtime response validation.
+
+**Rationale:** The server's HTTP-only cookie remains the authority, so the browser stores no password or session token in JavaScript-accessible storage. A single context avoids duplicated session requests and inconsistent route state. Loading-aware guards prevent protected-content flashes, while local runtime checks treat API JSON as untrusted without creating a shared contract until both workspaces consume one deliberately.
+
+The dashboard is intentionally a temporary authenticated landing page. Maps, planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
+
+## 014 — Practical Material-inspired frontend foundation
+
+**Status:** Accepted
+
+**Decision:** Use a light interface with straight full-width app bars, white surfaces, blue primary actions, restrained corner radii, limited elevation, and familiar form patterns. Keep these choices in reusable layout, field, button, loading, and branding components.
+
+**Rationale:** GoSmart should read as an everyday navigation utility rather than a technology landing page. A quiet surface hierarchy and conventional navigation make authentication easier to understand, while the dashboard's responsive content shell can later accommodate a map and trip controls without redesigning the global app structure. Google products and Material Design inform interaction familiarity, but GoSmart retains its own name, mark, language, and visual identity.

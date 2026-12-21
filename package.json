@@ -10,12 +10,17 @@
     "dev": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm run dev --workspace @gosmart/api\" \"npm run dev --workspace @gosmart/web\"",
     "build": "npm run build --workspace @gosmart/shared && npm run build --workspace @gosmart/api && npm run build --workspace @gosmart/web",
     "typecheck": "tsc --build --pretty && npm run test:typecheck --workspace @gosmart/api",
-    "test": "node scripts/run-api-tests.mjs",
-    "test:watch": "node scripts/run-api-tests.mjs --watch"
+    "test": "npm run test:api && npm run test:web",
+    "test:api": "node scripts/run-api-tests.mjs",
+    "test:web": "npm run test:run --workspace @gosmart/web",
+    "test:watch": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm run test:watch:api\" \"npm run test:watch:web\"",
+    "test:watch:api": "node scripts/run-api-tests.mjs --watch",
+    "test:watch:web": "npm run test:watch:run --workspace @gosmart/web"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=24.0.0",
