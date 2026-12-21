@@ -110,7 +110,7 @@ The default lifetime is seven days and can be configured from five minutes throu
 
 **Rationale:** The server's HTTP-only cookie remains the authority, so the browser stores no password or session token in JavaScript-accessible storage. A single context avoids duplicated session requests and inconsistent route state. Loading-aware guards prevent protected-content flashes, while local runtime checks treat API JSON as untrusted without creating a shared contract until both workspaces consume one deliberately.
 
-The dashboard is intentionally a temporary authenticated landing page. Maps, planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
+The dashboard began as a temporary authenticated landing page. Decision 015 adds its basemap; planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
 
 ## 014 — Practical Material-inspired frontend foundation
 
@@ -119,3 +119,33 @@ The dashboard is intentionally a temporary authenticated landing page. Maps, pla
 **Decision:** Use a light interface with straight full-width app bars, white surfaces, blue primary actions, restrained corner radii, limited elevation, and familiar form patterns. Keep these choices in reusable layout, field, button, loading, and branding components.
 
 **Rationale:** GoSmart should read as an everyday navigation utility rather than a technology landing page. A quiet surface hierarchy and conventional navigation make authentication easier to understand, while the dashboard's responsive content shell can later accommodate a map and trip controls without redesigning the global app structure. Google products and Material Design inform interaction familiarity, but GoSmart retains its own name, mark, language, and visual identity.
+
+## 015 — MapLibre with a Geoapify basemap
+
+**Status:** Accepted
+
+**Decision:** Render the protected dashboard map with MapLibre GL JS and Geoapify's hosted OSM Bright style. Keep the Geoapify key in the root Vite environment, retain style-provided attribution, and isolate map lifecycle and fallback states in a reusable `MapView` component. Register MapLibre 6's ESM worker explicitly as a Vite `?worker&url` asset and exclude MapLibre from development dependency optimization.
+
+**Rationale:** MapLibre provides the requested interactive WebGL renderer, familiar navigation controls, and explicit resource cleanup without coupling GoSmart to proprietary map UI code. OSM Bright preserves a light appearance while providing substantially more navigation context than Positron. Browser comparison against OSM Liberty in St. John's showed clearer business, civic, park, and building information with less emphasis on dense transit-stop labels. Its style document supplies the required Geoapify, OpenStreetMap, and OpenMapTiles attribution. A Vite client key is visible to browsers by design, so deployment must use provider restrictions rather than treating it as a secret. Explicit worker registration prevents Vite 7's optimizer from generating a stale `.vite/deps/maplibre-gl-worker.mjs` URL and ensures development and production use the worker emitted from the installed MapLibre version.
+
+Search, directions, route rendering, and planning controls remain outside this stage. Decision 016 adds one-shot geolocation separately. Tests mock the renderer so normal automation does not require WebGL, a provider credential, or external network access.
+
+## 016 — One-shot browser geolocation with manual fallback
+
+**Status:** Accepted
+
+**Decision:** Request location only in response to the map's **My location** action using `navigator.geolocation.getCurrentPosition()`. Render the validated position and reported accuracy in a local MapLibre GeoJSON source, then centre the map on it. Provide click-to-select manual origin as an equal fallback. Keep both GPS and manual coordinates only in the current `MapView` instance.
+
+**Rationale:** A one-shot, user-initiated request supplies the origin needed for future planning without continuous background tracking or unnecessary retention. Permission denial, unavailable positioning, timeout, unsupported browsers, and invalid coordinate data receive safe messages and preserve the manual path. No coordinates are placed in URLs, logs, browser storage, API requests, or the database. Continuous tracking, route calculation, and persistence remain deferred.
+
+## 017 — Server-owned place provider behind normalized contracts
+
+**Decision:** Keep Geoapify autocomplete, forward geocoding, and reverse geocoding inside a reusable backend provider adapter. Authenticated Express endpoints validate inputs, enforce a shared per-minute rate limit, abort upstream calls after five seconds, and return provider-independent `LocationResult` contracts from the shared workspace. The frontend debounces autocomplete by 300 milliseconds and cancels superseded browser requests.
+
+**Rationale:** The server-only `GEOAPIFY_API_KEY` is not exposed in frontend bundles, while normalized contracts prevent UI and future AI orchestration code from depending on Geoapify field names. The adapter is injected through a small `PlaceProvider` interface, allowing deterministic tests and a future provider replacement without changing consumers. GPS and manual origins use reverse geocoding only to improve their label; selecting coordinates does not persist them or start routing. Caching, directions, route calculation, and AI tool execution remain deferred.
+
+## 018 — Ordered stopover routing behind a reusable route service
+
+**Decision:** Calculate driving routes through an authenticated server endpoint backed by an injected `RoutingProvider` and a provider-independent `RouteService`. The API accepts origin, destination, and up to eight ordered intermediate coordinates; validates both request and Geoapify response structures with Zod; and returns normalized `MultiLineString` geometry, metre/second totals, legs, and instructions. Intermediate points use Geoapify's default stopover behavior, and their supplied order is preserved. The frontend stores route results only in component memory and invalidates them whenever any selected location or stop order changes.
+
+**Rationale:** Keeping the API key, provider response parsing, timeout, and rate limit on the server prevents credential exposure and gives future AI orchestration a stable route-calculation service rather than direct provider access. Preserving explicit order makes user intent predictable and avoids introducing automatic optimization. A blue MapLibre line with a white casing remains legible over the existing basemap. Live navigation, background location tracking, route persistence, traffic updates, AI tool invocation, and waypoint optimization remain deferred.

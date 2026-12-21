@@ -7,6 +7,8 @@ import {
   loginRateLimit,
   registerRateLimit,
 } from "../src/auth/auth.routes.js";
+import { placesRateLimit } from "../src/places/places.routes.js";
+import { routesRateLimit } from "../src/routes/routes.routes.js";
 
 function assertIsolatedTestDatabase(): void {
   const databaseUrl = process.env.DATABASE_URL;
@@ -35,6 +37,8 @@ beforeEach(async () => {
   for (const key of ["127.0.0.1", "::/56"]) {
     await registerRateLimit.resetKey(key);
     await loginRateLimit.resetKey(key);
+    await placesRateLimit.resetKey(key);
+    await routesRateLimit.resetKey(key);
   }
   await cleanTestDatabase();
 });

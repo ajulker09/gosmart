@@ -20,6 +20,14 @@ Vitest repeats the URL and `_test` checks before cleanup. Each test starts with 
 - API integration tests exercise both health endpoints and verify that database failures return a credential-safe HTTP 503 response.
 - Authentication integration tests exercise registration, login, logout, authenticated identity, input and origin validation, Argon2id password storage, hashed session tokens, cookie attributes, expiration, atomic replacement, and rate limiting.
 - Frontend tests exercise login and registration validation, successful and failed authentication, session restoration, protected-route redirects, password visibility, relative API requests, and logout.
+- Map component tests replace MapLibre with a deterministic in-process mock and exercise explicit worker registration, the OSM Bright style configuration, St. John's default viewport, standard controls, missing-key guidance, loading and initialization failures, and unmount cleanup without external API calls. Browser verification remains necessary for Vite worker loading and WebGL rendering because jsdom cannot exercise either feature.
+- Geolocation tests replace the browser API with deterministic success, permission-denied, unavailable, timeout, and unsupported-browser responses. They verify one-shot positioning, the blue marker/accuracy data, recentering, manual map selection, safe errors, and that continuous tracking is never started.
+- Place-provider unit tests mock `fetch` and verify Geoapify URL construction, normalization, invalid-result filtering, empty results, server-only credentials, timeout classification, and safe upstream failures.
+- Place API integration tests use authenticated sessions with mocked provider methods. They cover autocomplete, forward and reverse geocoding, validation, authentication, timeout responses, and credential-safe errors.
+- Frontend place tests use mocked relative API responses to verify the 300 ms debounce, suggestion selection, empty results, safe failures, and origin/destination map markers without external calls.
+- Routing-provider unit tests validate ordered Geoapify waypoint construction, normalized multi-leg geometry, totals, instructions, malformed upstream responses, and timeout classification without external calls.
+- Route API integration tests cover trusted-origin and session enforcement, single-destination and ordered multi-stop calculations, coordinate and waypoint limits, rate limiting, and safe not-found/timeout/unavailable responses.
+- Frontend route tests cover coordinate-only request serialization, adding/removing/reordering stops, direction summaries, route and waypoint layers, complete-route camera fitting, and immediate invalidation after location changes.
 - Test TypeScript is checked as part of the root `npm run typecheck` command.
 - GitHub Actions provisions an isolated PostgreSQL service, applies migrations through `npm test`, then runs tests, type checking, and production builds.
 

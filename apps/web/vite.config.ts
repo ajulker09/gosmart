@@ -13,6 +13,11 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir: workspaceRoot,
+    optimizeDeps: {
+      // MapLibre 6 resolves its ESM worker at runtime. Pre-bundling moves the
+      // package into .vite/deps, where that relative worker path is invalid.
+      exclude: ["maplibre-gl"],
+    },
     plugins: [tailwindcss()],
     server: {
       proxy: {
