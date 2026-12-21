@@ -64,3 +64,47 @@ export interface ComputedRoute {
 export interface ComputeRouteResponse {
   route: ComputedRoute;
 }
+
+export type TripStatus = "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+export type TripStopType = "ORIGIN" | "WAYPOINT" | "DESTINATION";
+export type TripStopStatus = "PENDING" | "VISITED" | "SKIPPED";
+
+export interface TripStopInput extends RouteCoordinate {
+  address?: string | undefined;
+  estimatedDurationSeconds: number;
+  name: string;
+  providerPlaceId?: string | undefined;
+  type: TripStopType;
+}
+
+export interface CreateTripRequest {
+  confirmationKey: string;
+  estimatedDurationSeconds: number;
+  stops: TripStopInput[];
+  totalDistanceMeters: number;
+}
+
+export interface SavedTripStop extends TripStopInput {
+  position: number;
+  status: TripStopStatus;
+  stopId: string;
+}
+
+export interface SavedTrip {
+  completedAt: string | null;
+  createdAt: string;
+  estimatedDurationSeconds: number;
+  status: TripStatus;
+  stops: SavedTripStop[];
+  totalDistanceMeters: number;
+  tripId: string;
+  updatedAt: string;
+}
+
+export interface TripResponse {
+  trip: SavedTrip;
+}
+
+export interface TripsResponse {
+  trips: SavedTrip[];
+}
