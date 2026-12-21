@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"npm run dev --workspace @gosmart/api\" \"npm run dev --workspace @gosmart/web\"",
     "build": "npm run build --workspace @gosmart/shared && npm run build --workspace @gosmart/api && npm run build --workspace @gosmart/web",
-    "typecheck": "tsc --build --pretty"
+    "typecheck": "tsc --build --pretty && npm run test:typecheck --workspace @gosmart/api",
+    "test": "node scripts/run-api-tests.mjs",
+    "test:watch": "node scripts/run-api-tests.mjs --watch"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",

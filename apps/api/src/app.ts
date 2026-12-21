@@ -1,5 +1,6 @@
 import express from "express";
 import type { HealthResponse } from "@gosmart/shared";
+import { getPrismaClient } from "./database.js";
 
 export const app = express();
 
@@ -13,4 +14,14 @@ app.get("/api/health", (_request, response) => {
   };
 
   response.json(health);
+});
+
+app.get("/api/health/db", async (_request, response) => {
+  try {
+    await getPrismaClient().$queryRaw`SELECT 1`;
+    response.json({ status: "ok", database: "connected" });
+  } catch {
+    console.error("Database health check failed");
+    response.status(503).json({ status: "error", database: "unavailable" });
+  }
 });

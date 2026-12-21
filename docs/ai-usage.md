@@ -4,7 +4,9 @@ GoSmart is being developed with AI assistance. This record makes that collaborat
 
 ## Current module
 
-AI assistance was used to scaffold the initial monorepo, write configuration and documentation, implement the health-check flow, and run verification commands.
+AI assistance was used to scaffold the initial monorepo, write configuration and documentation, implement the application health-check flow, add local PostgreSQL infrastructure, integrate Prisma, translate the approved database design into a schema and migrations, add isolated Vitest and Supertest integration coverage with CI, and run verification commands.
+
+The database design was developed collaboratively through an interactive design discussion. The project owner made and approved the key decisions on scope reduction, temporary conversation retention, preference management, dynamic preference categories, and explicit preference-intent detection. AI assisted with analysis, schema implementation, documentation, and verification; generated changes remain subject to project-owner review.
 
 The project owner remains responsible for reviewing the generated code, understanding architectural choices, approving changes, and deciding what enters version control. No Git commit was created automatically.
 
