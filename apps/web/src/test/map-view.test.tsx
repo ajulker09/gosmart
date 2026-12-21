@@ -165,7 +165,7 @@ describe("MapView", () => {
       "Polygon",
       "Point",
     ]);
-    expect(map?.addLayer).toHaveBeenCalledTimes(3);
+    expect(map?.addLayer).toHaveBeenCalledTimes(4);
     expect(map?.easeTo).toHaveBeenCalledWith({
       center: [-52.7126, 47.5615],
       duration: 800,
@@ -215,7 +215,7 @@ describe("MapView", () => {
         },
       ],
     });
-    expect(map?.addLayer).toHaveBeenCalledTimes(4);
+    expect(map?.addLayer).toHaveBeenCalledTimes(5);
     expect(map?.fitBounds).toHaveBeenCalledWith(
       [
         [-52.7544, 47.5618],
@@ -379,6 +379,105 @@ describe("MapView", () => {
     act(() => Map.instances[0]?.emit("error"));
 
     expect(screen.getByRole("alert")).toHaveTextContent("Map couldn't load");
+  });
+
+  it("rotates the directional arrow according to movement bearing", () => {
+    const { rerender } = render(
+      <MapView
+        apiKey="test-key"
+        navigationPosition={{ latitude: 47.56, longitude: -52.72, headingDegrees: 90 }}
+        isNavigating
+      />,
+    );
+    const map = Map.instances[0];
+    act(() => map?.emit("load"));
+
+    const arrowLayer = map?.addLayer.mock.calls
+      .map(([layer]) => layer as { id: string; layout?: Record<string, unknown>; filter?: unknown })
+      .find((layer) => layer.id === "gosmart-origin-arrow");
+    expect(arrowLayer?.layout).toMatchObject({
+      "text-field": "▲",
+      "text-rotate": ["get", "bearing"],
+      "text-rotation-alignment": "map",
+    });
+    expect(arrowLayer?.filter).toEqual([
+      "all",
+      ["==", ["get", "kind"], "origin"],
+      ["has", "bearing"],
+    ]);
+
+    const source = map?.getSource("gosmart-origin") as GeoJSONSource;
+    expect((source.data as OriginFeatureCollection).features.at(-1)?.properties.bearing).toBe(90);
+
+    rerender(
+      <MapView
+        apiKey="test-key"
+        navigationPosition={{ latitude: 47.561, longitude: -52.72, headingDegrees: 0 }}
+        isNavigating
+      />,
+    );
+    expect((source.data as OriginFeatureCollection).features.at(-1)?.properties).toMatchObject({
+      bearing: 0,
+    });
+    expect((source.data as OriginFeatureCollection).features.at(-1)?.geometry).toMatchObject({
+      coordinates: [-52.72, 47.561],
+    });
+    expect(map?.easeTo).toHaveBeenLastCalledWith({
+      center: [-52.72, 47.561],
+      duration: 800,
+      zoom: 15,
+    });
+  });
+
+  it("draws the shrinking remaining route during navigation without refitting the camera", () => {
+    const fullRoute = {
+      geometry: {
+        type: "MultiLineString" as const,
+        coordinates: [[[-52.75, 47.55], [-52.74, 47.55], [-52.73, 47.55]]],
+      },
+      distanceMeters: 1500,
+      durationSeconds: 300,
+      legs: [],
+    };
+    const remainingRoute = {
+      ...fullRoute,
+      geometry: {
+        type: "MultiLineString" as const,
+        coordinates: [[[-52.74, 47.55], [-52.73, 47.55]]],
+      },
+    };
+    const { rerender } = render(
+      <MapView
+        apiKey="test-key"
+        route={fullRoute}
+        navigationPosition={{ latitude: 47.55, longitude: -52.75, headingDegrees: 90 }}
+        isNavigating
+      />,
+    );
+    const map = Map.instances[0];
+    act(() => map?.emit("load"));
+    map?.fitBounds.mockClear();
+
+    rerender(
+      <MapView
+        apiKey="test-key"
+        route={remainingRoute}
+        navigationPosition={{ latitude: 47.55, longitude: -52.74, headingDegrees: 90 }}
+        isNavigating
+      />,
+    );
+
+    expect((map?.getSource("gosmart-route") as GeoJSONSource).data).toEqual({
+      type: "Feature",
+      properties: {},
+      geometry: remainingRoute.geometry,
+    });
+    expect(map?.fitBounds).not.toHaveBeenCalled();
+    expect(map?.easeTo).toHaveBeenLastCalledWith({
+      center: [-52.74, 47.55],
+      duration: 800,
+      zoom: 15,
+    });
   });
 
   it("removes the map and its resources when unmounted", () => {

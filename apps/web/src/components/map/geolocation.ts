@@ -4,13 +4,14 @@ const MAX_RENDERED_ACCURACY_METERS = 100_000;
 
 export interface OriginPosition {
   accuracyMeters?: number;
+  headingDegrees?: number;
   latitude: number;
   longitude: number;
 }
 
 interface OriginFeature {
   type: "Feature";
-  properties: { kind: "accuracy" | "origin" };
+  properties: { bearing?: number; kind: "accuracy" | "origin" };
   geometry:
     | { type: "Point"; coordinates: [number, number] }
     | { type: "Polygon"; coordinates: [Array<[number, number]>] };
@@ -96,7 +97,12 @@ export function createOriginFeatureCollection(
 
   features.push({
     type: "Feature",
-    properties: { kind: "origin" },
+    properties: {
+      kind: "origin",
+      ...(position.headingDegrees === undefined
+        ? {}
+        : { bearing: position.headingDegrees }),
+    },
     geometry: {
       type: "Point",
       coordinates: [position.longitude, position.latitude],

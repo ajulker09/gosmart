@@ -25,6 +25,7 @@ const ORIGIN_SOURCE_ID = "gosmart-origin";
 const ACCURACY_FILL_LAYER_ID = "gosmart-origin-accuracy-fill";
 const ACCURACY_OUTLINE_LAYER_ID = "gosmart-origin-accuracy-outline";
 const ORIGIN_DOT_LAYER_ID = "gosmart-origin-dot";
+const ORIGIN_ARROW_LAYER_ID = "gosmart-origin-arrow";
 const DESTINATION_SOURCE_ID = "gosmart-destination";
 const DESTINATION_DOT_LAYER_ID = "gosmart-destination-dot";
 const WAYPOINT_SOURCE_ID = "gosmart-waypoints";
@@ -47,6 +48,8 @@ interface MapViewProps {
   destination?: LocationResult | null;
   waypoints?: LocationResult[];
   route?: ComputedRoute | null;
+  navigationPosition?: OriginPosition | null;
+  isNavigating?: boolean;
   onOriginChange?: (
     position: OriginPosition,
     source: "gps" | "manual",
@@ -95,6 +98,25 @@ function showOrigin(map: Map, position: OriginPosition) {
         "circle-radius": 8,
         "circle-stroke-color": "#ffffff",
         "circle-stroke-width": 3,
+      },
+    });
+    map.addLayer({
+      id: ORIGIN_ARROW_LAYER_ID,
+      type: "symbol",
+      source: ORIGIN_SOURCE_ID,
+      filter: ["all", ["==", ["get", "kind"], "origin"], ["has", "bearing"]],
+      layout: {
+        "text-field": "▲",
+        "text-size": 13,
+        "text-rotate": ["get", "bearing"],
+        "text-rotation-alignment": "map",
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: {
+        "text-color": "#ffffff",
+        "text-halo-color": "#2563eb",
+        "text-halo-width": 1,
       },
     });
   }
@@ -184,7 +206,7 @@ function showWaypoints(map: Map, waypoints: LocationResult[]) {
   }
 }
 
-function showRoute(map: Map, route: ComputedRoute) {
+function showRoute(map: Map, route: ComputedRoute, fitToRoute: boolean) {
   const data = {
     type: "Feature" as const,
     properties: {},
@@ -211,6 +233,7 @@ function showRoute(map: Map, route: ComputedRoute) {
     });
   }
 
+  if (!fitToRoute) return;
   const coordinates = route.geometry.coordinates.flat();
   const first = coordinates[0];
   if (!first) return;
@@ -229,11 +252,13 @@ function showRoute(map: Map, route: ComputedRoute) {
 
 export function MapView({
   apiKey = import.meta.env.VITE_GEOAPIFY_MAP_API_KEY,
-  className = "",
+  className = "min-h-96",
   origin = null,
   destination = null,
   waypoints = [],
   route = null,
+  navigationPosition = null,
+  isNavigating = false,
   onOriginChange,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -346,12 +371,12 @@ export function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== "ready") return;
-    if (origin) {
-      showOrigin(map, origin);
+    if (navigationPosition ?? origin) {
+      showOrigin(map, navigationPosition ?? origin!);
     } else {
       clearSource(map, ORIGIN_SOURCE_ID);
     }
-  }, [origin, status]);
+  }, [navigationPosition, origin, status]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -365,7 +390,7 @@ export function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || status !== "ready" || !origin || !destination) return;
+    if (!map || status !== "ready" || !origin || !destination || isNavigating) return;
     map.fitBounds(
       [
         [
@@ -379,7 +404,7 @@ export function MapView({
       ],
       { duration: 800, maxZoom: ORIGIN_ZOOM, padding: 80 },
     );
-  }, [destination, origin, status]);
+  }, [destination, isNavigating, origin, status]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -395,11 +420,11 @@ export function MapView({
     const map = mapRef.current;
     if (!map || status !== "ready") return;
     if (route) {
-      showRoute(map, route);
+      showRoute(map, route, !isNavigating);
     } else {
       clearSource(map, ROUTE_SOURCE_ID);
     }
-  }, [route, status]);
+  }, [isNavigating, route, status]);
 
   const missingApiKey = !normalizedApiKey;
 
@@ -500,7 +525,7 @@ export function MapView({
   return (
     <section
       aria-label="Map of St. John's, Newfoundland"
-      className={`relative min-h-96 overflow-hidden bg-slate-100 ${className}`}
+      className={`relative overflow-hidden bg-slate-100 ${className}`}
     >
       <div className="absolute inset-0">
         <div ref={containerRef} className="h-full w-full" />
