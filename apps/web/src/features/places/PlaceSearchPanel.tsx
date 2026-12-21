@@ -14,6 +14,8 @@ interface PlaceSearchPanelProps {
   onGetDirections: () => void;
   canGetDirections: boolean;
   isRouting: boolean;
+  className?: string;
+  stacked?: boolean;
 }
 
 export interface WaypointSelection {
@@ -25,9 +27,16 @@ export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
   return (
     <section
       aria-label="Choose trip locations"
-      className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+      className={
+        props.className ??
+        "mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+      }
     >
-      <div className="flex flex-col gap-3 md:flex-row">
+      <div
+        className={
+          props.stacked ? "flex flex-col gap-3" : "flex flex-col gap-3 md:flex-row"
+        }
+      >
         <PlaceSearchField
           label="Origin"
           placeholder="Search for a starting place"

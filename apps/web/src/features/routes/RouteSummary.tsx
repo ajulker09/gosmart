@@ -14,9 +14,17 @@ function formatDuration(seconds: number) {
   return remainder ? `${hours} hr ${remainder} min` : `${hours} hr`;
 }
 
-export function RouteSummary({ route }: { route: ComputedRoute }) {
+export function RouteSummary({
+  route,
+  className = "mt-4 rounded-xl border border-slate-200 bg-white shadow-sm",
+  instructionsClassName = "max-h-72 overflow-y-auto p-4",
+}: {
+  route: ComputedRoute;
+  className?: string;
+  instructionsClassName?: string;
+}) {
   return (
-    <section aria-label="Route directions" className="mt-4 rounded-xl border border-slate-200 bg-white shadow-sm">
+    <section aria-label="Route directions" className={className}>
       <div className="flex gap-6 border-b border-slate-200 px-4 py-3">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Distance</p>
@@ -27,7 +35,7 @@ export function RouteSummary({ route }: { route: ComputedRoute }) {
           <p className="mt-0.5 font-semibold text-slate-900">{formatDuration(route.durationSeconds)}</p>
         </div>
       </div>
-      <div className="max-h-72 overflow-y-auto p-4">
+      <div className={instructionsClassName}>
         <h2 className="font-semibold text-slate-900">Directions</h2>
         <ol className="mt-3 space-y-4">
           {route.legs.flatMap((leg, legIndex) =>

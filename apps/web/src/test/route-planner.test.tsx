@@ -193,6 +193,13 @@ describe("route planner", () => {
     await user.click(screen.getByRole("button", { name: "Get directions" }));
 
     expect(await screen.findByRole("region", { name: "Route directions" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "AI Chat" }));
+    expect(screen.getByRole("heading", { name: "Plan with GoSmart" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Directions" }));
+    expect(screen.getByRole("region", { name: "Route directions" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Destination" })).toHaveValue(
+      destination.label,
+    );
     await user.type(screen.getByRole("combobox", { name: "Destination" }), " changed");
     expect(screen.queryByRole("region", { name: "Route directions" })).not.toBeInTheDocument();
   });
