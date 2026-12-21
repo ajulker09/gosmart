@@ -18,6 +18,7 @@ Vitest repeats the URL and `_test` checks before cleanup. Each test starts with 
 
 - Database integration tests exercise CRUD across all eight models, foreign keys, unique and check constraints, one-to-zero-or-one relationships, cascades, and independent evaluation events.
 - API integration tests exercise both health endpoints and verify that database failures return a credential-safe HTTP 503 response.
+- Authentication integration tests exercise registration, login, logout, authenticated identity, input and origin validation, Argon2id password storage, hashed session tokens, cookie attributes, expiration, atomic replacement, and rate limiting.
 - Test TypeScript is checked as part of the root `npm run typecheck` command.
 - GitHub Actions provisions an isolated PostgreSQL service, applies migrations through `npm test`, then runs tests, type checking, and production builds.
 

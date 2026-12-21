@@ -3,6 +3,10 @@ import {
   disconnectPrismaClient,
   getPrismaClient,
 } from "../src/database.js";
+import {
+  loginRateLimit,
+  registerRateLimit,
+} from "../src/auth/auth.routes.js";
 
 function assertIsolatedTestDatabase(): void {
   const databaseUrl = process.env.DATABASE_URL;
@@ -28,6 +32,10 @@ async function cleanTestDatabase(): Promise<void> {
 }
 
 beforeEach(async () => {
+  for (const key of ["127.0.0.1", "::/56"]) {
+    await registerRateLimit.resetKey(key);
+    await loginRateLimit.resetKey(key);
+  }
   await cleanTestDatabase();
 });
 
