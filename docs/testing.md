@@ -1,6 +1,6 @@
 # Testing Strategy
 
-GoSmart uses Vitest for test execution and assertions, Supertest for Express integration tests, and a real isolated PostgreSQL 17 database for Prisma integration tests.
+GoSmart uses Vitest for all test execution, Supertest for Express integration tests, Testing Library with jsdom for React behavior, and a real isolated PostgreSQL 17 database for Prisma integration tests.
 
 ## Isolation
 
@@ -19,14 +19,17 @@ Vitest repeats the URL and `_test` checks before cleanup. Each test starts with 
 - Database integration tests exercise CRUD across all eight models, foreign keys, unique and check constraints, one-to-zero-or-one relationships, cascades, and independent evaluation events.
 - API integration tests exercise both health endpoints and verify that database failures return a credential-safe HTTP 503 response.
 - Authentication integration tests exercise registration, login, logout, authenticated identity, input and origin validation, Argon2id password storage, hashed session tokens, cookie attributes, expiration, atomic replacement, and rate limiting.
+- Frontend tests exercise login and registration validation, successful and failed authentication, session restoration, protected-route redirects, password visibility, relative API requests, and logout.
 - Test TypeScript is checked as part of the root `npm run typecheck` command.
 - GitHub Actions provisions an isolated PostgreSQL service, applies migrations through `npm test`, then runs tests, type checking, and production builds.
 
 ## Commands
 
 ```bash
-npm test            # Prepare the test database and run once with verbose output
-npm run test:watch  # Prepare the test database and watch for changes
+npm test            # Run backend and frontend suites with verbose output
+npm run test:watch  # Watch backend and frontend suites together
+npm run test:web    # Run only the jsdom frontend suite
+npm run test:api    # Run only the isolated-database backend suite
 npm run typecheck   # Check application and test TypeScript
 ```
 
