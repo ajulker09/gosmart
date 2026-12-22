@@ -11,6 +11,8 @@
     "test:watch:run": "vitest --reporter=verbose"
   },
   "dependencies": {
+    "@gosmart/shared": "*",
+    "maplibre-gl": "^6.23.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "react-router-dom": "^7.18.8"

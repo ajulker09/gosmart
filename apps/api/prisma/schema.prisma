@@ -76,6 +76,7 @@ model PlanningSession {
 model Trip {
   tripId                   String     @id @default(uuid()) @db.Uuid
   userId                   String     @db.Uuid
+  confirmationKey          String?    @db.Uuid
   status                   TripStatus @default(PLANNED)
   totalDistanceMeters      Int
   estimatedDurationSeconds Int
@@ -88,6 +89,7 @@ model Trip {
   stops                    Stop[]
 
   @@index([userId, createdAt])
+  @@unique([userId, confirmationKey])
 }
 
 model Stop {

@@ -110,7 +110,7 @@ The default lifetime is seven days and can be configured from five minutes throu
 
 **Rationale:** The server's HTTP-only cookie remains the authority, so the browser stores no password or session token in JavaScript-accessible storage. A single context avoids duplicated session requests and inconsistent route state. Loading-aware guards prevent protected-content flashes, while local runtime checks treat API JSON as untrusted without creating a shared contract until both workspaces consume one deliberately.
 
-The dashboard is intentionally a temporary authenticated landing page. Maps, planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
+The dashboard began as a temporary authenticated landing page. Decision 015 adds its basemap; planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
 
 ## 014 — Practical Material-inspired frontend foundation
 
@@ -119,3 +119,71 @@ The dashboard is intentionally a temporary authenticated landing page. Maps, pla
 **Decision:** Use a light interface with straight full-width app bars, white surfaces, blue primary actions, restrained corner radii, limited elevation, and familiar form patterns. Keep these choices in reusable layout, field, button, loading, and branding components.
 
 **Rationale:** GoSmart should read as an everyday navigation utility rather than a technology landing page. A quiet surface hierarchy and conventional navigation make authentication easier to understand, while the dashboard's responsive content shell can later accommodate a map and trip controls without redesigning the global app structure. Google products and Material Design inform interaction familiarity, but GoSmart retains its own name, mark, language, and visual identity.
+
+## 015 — MapLibre with a Geoapify basemap
+
+**Status:** Accepted
+
+**Decision:** Render the protected dashboard map with MapLibre GL JS and Geoapify's hosted OSM Bright style. Keep the Geoapify key in the root Vite environment, retain style-provided attribution, and isolate map lifecycle and fallback states in a reusable `MapView` component. Register MapLibre 6's ESM worker explicitly as a Vite `?worker&url` asset and exclude MapLibre from development dependency optimization.
+
+**Rationale:** MapLibre provides the requested interactive WebGL renderer, familiar navigation controls, and explicit resource cleanup without coupling GoSmart to proprietary map UI code. OSM Bright preserves a light appearance while providing substantially more navigation context than Positron. Browser comparison against OSM Liberty in St. John's showed clearer business, civic, park, and building information with less emphasis on dense transit-stop labels. Its style document supplies the required Geoapify, OpenStreetMap, and OpenMapTiles attribution. A Vite client key is visible to browsers by design, so deployment must use provider restrictions rather than treating it as a secret. Explicit worker registration prevents Vite 7's optimizer from generating a stale `.vite/deps/maplibre-gl-worker.mjs` URL and ensures development and production use the worker emitted from the installed MapLibre version.
+
+Search, directions, route rendering, and planning controls remain outside this stage. Decision 016 adds one-shot geolocation separately. Tests mock the renderer so normal automation does not require WebGL, a provider credential, or external network access.
+
+## 016 — One-shot browser geolocation with manual fallback
+
+**Status:** Accepted
+
+**Decision:** Request location only in response to the map's **My location** action using `navigator.geolocation.getCurrentPosition()`. Render the validated position and reported accuracy in a local MapLibre GeoJSON source, then centre the map on it. Provide click-to-select manual origin as an equal fallback. Keep both GPS and manual coordinates only in the current `MapView` instance.
+
+**Rationale:** A one-shot, user-initiated request supplies the origin needed for future planning without continuous background tracking or unnecessary retention. Permission denial, unavailable positioning, timeout, unsupported browsers, and invalid coordinate data receive safe messages and preserve the manual path. No coordinates are placed in URLs, logs, browser storage, API requests, or the database. Continuous tracking, route calculation, and persistence remain deferred.
+
+## 017 — Server-owned place provider behind normalized contracts
+
+**Decision:** Keep Geoapify autocomplete, forward geocoding, and reverse geocoding inside a reusable backend provider adapter. Authenticated Express endpoints validate inputs, enforce a shared per-minute rate limit, abort upstream calls after five seconds, and return provider-independent `LocationResult` contracts from the shared workspace. The frontend debounces autocomplete by 300 milliseconds and cancels superseded browser requests.
+
+**Rationale:** The server-only `GEOAPIFY_API_KEY` is not exposed in frontend bundles, while normalized contracts prevent UI and future AI orchestration code from depending on Geoapify field names. The adapter is injected through a small `PlaceProvider` interface, allowing deterministic tests and a future provider replacement without changing consumers. GPS and manual origins use reverse geocoding only to improve their label; selecting coordinates does not persist them or start routing. Caching, directions, route calculation, and AI tool execution remain deferred.
+
+## 018 — Ordered stopover routing behind a reusable route service
+
+**Decision:** Calculate driving routes through an authenticated server endpoint backed by an injected `RoutingProvider` and a provider-independent `RouteService`. The API accepts origin, destination, and up to eight ordered intermediate coordinates; validates both request and Geoapify response structures with Zod; and returns normalized `MultiLineString` geometry, metre/second totals, legs, and instructions. Intermediate points use Geoapify's default stopover behavior, and their supplied order is preserved. The frontend stores route results only in component memory and invalidates them whenever any selected location or stop order changes.
+
+**Rationale:** Keeping the API key, provider response parsing, timeout, and rate limit on the server prevents credential exposure and gives future AI orchestration a stable route-calculation service rather than direct provider access. Preserving explicit order makes user intent predictable and avoids introducing automatic optimization. A blue MapLibre line with a white casing remains legible over the existing basemap. Live navigation, background location tracking, route persistence, traffic updates, AI tool invocation, and waypoint optimization remain deferred.
+
+## 019 — Persistent split dashboard with mounted tool tabs
+
+**Decision:** Use a viewport-height 70/30 map-and-panel grid on desktop and a contained vertical stack on mobile. Keep route/search state in `DashboardPage`, outside both tool tabs, and keep the AI Chat and Directions panels mounted while hiding the inactive panel. The directions panel owns its own scrolling area; the map remains independently interactive. The AI Chat surface contains only disabled placeholder controls.
+
+**Rationale:** Separating spatial context from planning controls follows familiar navigation-app patterns and gives directions enough vertical space without covering the map. Mounted tabs preserve route results, ordered stops, selected locations, and field state during tab switches. The responsive stack avoids squeezing either surface on phones. At the time of this decision, History, Settings, chat messages, and AI behavior remained visual placeholders. Decision 022 adds saved-trip history. Settings, chat messages, and AI behavior remain placeholders.
+
+## 020 — Ephemeral browser-driven live navigation
+
+**Status:** Accepted
+
+**Decision:** Start continuous positioning only after the user selects **Start navigation**, using `watchPosition()` with high accuracy and stopping the watch on explicit end, permission denial, or component unmount. Project each validated sample onto the normalized route geometry to estimate route progress, remaining distance, proportional ETA, the next instruction, and completed legs. Treat three consecutive samples more than 60 metres from the route (or outside the reported accuracy radius) as sustained off-route travel. Reroute from the latest position no more than once every 20 seconds, abort in-flight work when navigation ends, and include only unvisited waypoints. Keep all samples and navigation state in memory.
+
+**Rationale:** Browser geolocation is the only required runtime capability and the existing authenticated routing service remains the single route authority. Requiring sustained deviation avoids reacting to ordinary GPS noise, while accuracy-aware thresholds, cooldowns, and abort signals limit provider traffic. The current provider-independent contract does not include maneuver coordinates, so progress maps cumulative leg and instruction distances proportionally onto route geometry; this is suitable for Stage 5 but is not lane-level guidance. A development-only simulator follows the same state path as GPS, with adjustable speed, allowing deterministic laptop demonstrations without shipping simulator controls in production.
+
+## 021 — Navigation camera, direction, and arrival
+
+**Status:** Accepted
+
+**Decision:** During navigation, draw the remaining route without fitting its bounds, and let position updates centre the camera on the moving marker. Show a directional arrow on that marker using the reported heading, or a bearing calculated from consecutive movement when heading is unavailable. Keep the previous direction when movement is too small to establish a new one. When route geometry overlaps itself, choose the nearby projection that continues from the previous progress. Detect intermediate-stop arrival from proximity or completed route legs, and detect destination arrival from proximity to the selected destination or to the end of the routed geometry after 98% of the route. The development wrong turn follows a route requested from the routing provider, and after rerouting the simulator follows the recalculated route.
+
+**Rationale:** Repeatedly fitting the remaining route fought the camera movement that follows the marker. Road snapping can place the end of a route away from the selected place, so arrival based only on the selected coordinates could leave navigation active at the route end. Overlapping inbound and outbound roads at a stop could otherwise match an earlier segment and make the remaining route grow again. Requesting the wrong-turn path from the routing provider keeps the simulated deviation on roads.
+
+## 022 — Explicit saved trips with idempotent confirmation
+
+**Status:** Accepted
+
+**Decision:** Save a calculated trip only through an explicit user action. Store ordered stops with the trip in one transaction. Give each confirmation a client-generated UUID stored as nullable `Trip.confirmationKey`, unique together with `userId`. Repeated requests with the same key return the existing trip, including when concurrent requests race on the unique constraint. Reopening a trip from History keeps that saved association. Allow completed and cancelled trips to return to `IN_PROGRESS` when navigation restarts, and reset later stop statuses for the new attempt. Persist visited intermediate stops while a trip is in progress. Require confirmation in the History panel before deletion. Scope every trip read, update, and deletion to the authenticated owner.
+
+**Rationale:** Explicit saving avoids storing routes the user only inspected. The unique confirmation key prevents duplicate records from retries and concurrent submissions without adding a separate idempotency service. Restarting the same saved trip avoids creating another history entry. The existing stop status values support recording intermediate-stop progress. Confirmation before deletion protects saved history from accidental removal.
+
+## 023 — Safe JSON API errors
+
+**Status:** Accepted
+
+**Decision:** Return JSON errors for unmatched `/api` routes, malformed or oversized request bodies, and unhandled failures. Return a generic message for unexpected errors and log only a fixed failure description. Catch failures in the trip-list handler and return a generic unavailable response.
+
+**Rationale:** Express otherwise returns HTML error pages that can include stack traces, source paths, and database details. Consistent JSON responses keep internal implementation details out of client responses.

@@ -189,7 +189,10 @@ describe("frontend authentication", () => {
     const user = userEvent.setup();
     renderApplication("/dashboard");
 
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Open profile menu" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
 
     expect(
       await screen.findByRole("heading", { name: "Welcome back" }),

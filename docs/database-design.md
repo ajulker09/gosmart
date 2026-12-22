@@ -41,6 +41,7 @@ erDiagram
     Trip {
         uuid tripId PK
         uuid userId FK
+        uuid confirmationKey
         TripStatus status
         int totalDistanceMeters
         int estimatedDurationSeconds
@@ -112,7 +113,7 @@ All primary keys and request identifiers are UUIDs. All timestamps use `TIMESTAM
 ## Constraints and indexes
 
 - Foreign keys cascade on user or trip deletion: sessions, planning sessions, trips, stops, routing preferences, and personal preferences cannot outlive their owner.
-- Unique indexes enforce user email, session user and token hash, planning-session user, routing-preference user, and stop position within a trip.
+- Unique indexes enforce user email, session user and token hash, planning-session user, routing-preference user, stop position within a trip, and `(Trip.userId, Trip.confirmationKey)`. `confirmationKey` is nullable so trips created before that column was added remain valid.
 - Query indexes cover `(Trip.userId, Trip.createdAt)`, `(PersonalPreference.userId, PersonalPreference.category)`, and `(EvaluationEvent.requestId, EvaluationEvent.createdAt)`. Their leading columns also support foreign-key and request lookups, avoiding redundant indexes.
 - Database checks require non-negative trip distances and durations, stop positions and durations, evaluation latency/token counts/cost, latitude from -90 through 90, and longitude from -180 through 180.
 - Prisma supplies UUID, timestamp, status, boolean, and planning-expiry defaults. Prisma's `@updatedAt` behavior updates applicable timestamps through Prisma Client.

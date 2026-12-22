@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the initial application database schema, and cookie-backed authentication across the API and frontend. AI orchestration, maps, trip planning, and the complete dashboard are intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the application database schema, cookie-backed authentication, an interactive map, one-shot GPS positioning, place search, route calculation, live navigation, and saved-trip history. AI orchestration is intentionally not implemented yet.
 
 ## Prerequisites
 
@@ -21,6 +21,116 @@ npm run dev
 The frontend and API can use their default ports without an environment file. Both development servers read the root file when it is present, and the local database configuration described below requires it. Open `http://localhost:5173`; unauthenticated visitors are directed to login. The API health endpoint is available directly at `http://localhost:3001/api/health`.
 
 The Vite development server forwards browser requests beginning with `/api` to Express. This avoids cross-origin configuration during local development and gives the frontend a stable relative API URL.
+
+## Map setup
+
+Set `VITE_GEOAPIFY_MAP_API_KEY` in the root `.env` file before starting the frontend. The key is used by MapLibre GL JS to load Geoapify's OSM Bright map style. Because Vite embeds `VITE_` variables in browser code, this value is a public client credential: create a development key with appropriate HTTP referrer restrictions and never use a privileged server credential.
+
+Set the separate `GEOAPIFY_API_KEY` for backend autocomplete and geocoding. It is read only by Express and is never returned to the browser. In deployed environments, restrict this server credential by the API server's outbound IP where possible. Restart the API after changing it.
+
+After signing in, `/dashboard` displays an interactive map centered on St. John's, Newfoundland. Mouse, touch, keyboard, zoom, compass, fullscreen, and scale controls are provided by MapLibre. OSM Bright shows parks and land use at the city view, detailed building footprints at closer zooms, and progressively more businesses, universities, services, and other points of interest from zooms 14 through 16. Geoapify and its data-provider attribution remain visible in the map corner.
+
+On desktop, the dashboard uses a Google Maps-inspired split layout: the map occupies roughly 70% of the available width and a separately scrollable planning panel occupies the remaining 30%. The panel keeps Directions and the future AI Chat surface in mounted tabs so selected locations, waypoints, route results, and partially entered search text survive tab changes. On smaller screens, the map is stacked above the panel. **History** opens saved trips in the planning panel. Settings is currently a navigation placeholder; the profile menu displays the authenticated identity and sign-out action. AI Chat is intentionally disabled until the AI orchestration module is implemented.
+
+### Location and manual origin
+
+Select **My location** to ask the browser for a single current position. When permission is granted, GoSmart centres the map on a blue location marker and draws the reported accuracy radius. The request times out after 10 seconds and does not start continuous tracking. GPS coordinates stay in the current browser page only: they are not sent to the API, written to web storage, or persisted in PostgreSQL.
+
+If location permission is denied, unavailable, or times out, select **Choose origin**, then click the map. Manual selection uses a blue origin marker without an accuracy circle. Select **Cancel** to leave selection mode. Browser geolocation requires HTTPS in deployed environments; `localhost` is treated as a secure development context.
+
+### Place search and geocoding
+
+The protected dashboard provides origin and destination search fields. Enter at least two characters and pause for 300 milliseconds to see up to five suggestions. Selecting an origin places a blue marker; selecting a destination places a red marker. GPS and map-selected origins are reverse-geocoded for a readable label when possible, but their coordinates remain usable if that lookup fails.
+
+The browser calls authenticated GoSmart endpoints rather than Geoapify directly:
+
+```text
+GET /api/places/autocomplete?q=Memorial&limit=5
+GET /api/places/geocode?q=Avalon%20Mall&limit=5
+GET /api/places/reverse?latitude=47.5615&longitude=-52.7126
+```
+
+Search inputs, limits, and coordinates are validated. Requests are limited to 60 per authenticated client per minute and provider requests time out after five seconds. Responses use GoSmart's provider-independent location contract, so future services do not depend on Geoapify response fields.
+
+### Route calculation
+
+After choosing an origin and destination, optionally select **Add stop** to insert up to eight intermediate stopovers. Stops can be removed or moved up and down; the displayed order is sent unchanged to the routing provider. GoSmart never optimizes or rearranges the order automatically. Select **Get directions** to calculate a driving route.
+
+The map draws the route as a blue line, keeps origin, destination, and intermediate-stop markers visible, and fits the complete geometry. A directions card shows total distance, estimated driving time, per-leg instructions, and instruction distances. Changing any selected location, adding/removing a stop, or reordering stops immediately clears the outdated route.
+
+The browser sends authenticated, same-origin requests to:
+
+```text
+POST /api/routes/compute
+```
+
+Example body:
+
+```json
+{
+  "origin": { "latitude": 47.5724, "longitude": -52.7322 },
+  "destination": { "latitude": 47.5618, "longitude": -52.7544 },
+  "waypoints": [{ "latitude": 47.555, "longitude": -52.75 }]
+}
+```
+
+The endpoint accepts up to eight ordered intermediate waypoints, is limited to 20 requests per authenticated client per minute, and times out upstream calculations after ten seconds. Responses contain provider-independent `MultiLineString` geometry, metres, seconds, legs, and turn-by-turn instructions. Requests require the authenticated session cookie and a trusted application origin. Route geometry is kept in browser memory. A calculated trip is stored only when you explicitly save it.
+
+### Live navigation
+
+After calculating a route, select **Start navigation** to begin continuous browser GPS updates. GoSmart updates the blue position marker, remaining distance, estimated time, and upcoming instruction. During navigation the map draws only the remaining blue route, keeps the camera centred on the moving marker, and shows a directional arrow rotated to the direction of movement. When the browser does not report a heading, the direction is derived from consecutive positions. Select **End navigation** to stop the browser location watch immediately. Tracking also stops on permission denial or when the dashboard unmounts. Location samples remain only in memory and are never persisted.
+
+Three consecutive accurate samples more than 60 metres from the route trigger recalculation through the existing authenticated route endpoint. A 20-second cooldown limits repeated recalculations, obsolete requests are aborted, and already-visited intermediate stops are excluded while unvisited stops retain their original order.
+
+Where a route travels the same road more than once, such as entering and leaving an intermediate stop, progress follows the portion that continues from the previous position so the remaining route keeps shrinking. An intermediate stop is reached when the position is within the arrival distance or route progress has completed that stop's leg. The destination is reached when the position is near the selected destination or near the end of the routed road after at least 98% of the route has been travelled. This accounts for routing providers that snap a destination to a nearby road.
+
+Development builds include a **Development driving simulator** beneath the Start button. Enable it before starting navigation, adjust its speed, and choose **Simulate wrong turn** to demonstrate rerouting on a laptop. The wrong turn requests a driving route to a point beside the current position, so the simulated deviation follows road geometry. After automatic rerouting, the simulator continues along the recalculated route. Simulator controls are omitted from production builds.
+
+### Saved trips and history
+
+After calculating a route, select **Save this trip** to store its origin, ordered intermediate stops, destination, distance, and estimated duration. Saving is explicit; calculating a route does not create a trip. Each save includes a confirmation key that is unique per user, so repeated or concurrent submissions of the same confirmation create one trip.
+
+Starting navigation marks a saved trip `IN_PROGRESS` and marks its origin visited. Reaching an intermediate stop marks that stop `VISITED`. Reaching the destination marks the trip `COMPLETED` and marks its stops visited. Ending navigation before arrival marks a planned or in-progress trip `CANCELLED`. Starting navigation again on a completed or cancelled trip returns that same trip to `IN_PROGRESS` and resets its later stops to `PENDING`.
+
+**History** lists the signed-in user's saved trips, newest first, with status, distance, duration, and visited intermediate stops. **Reopen** restores the locations, recalculates the route, and keeps the trip associated with the saved record, so the save action stays unavailable and no duplicate is created. **Delete** asks for confirmation before removing the trip and its stops.
+
+Trip endpoints require authentication, and state-changing requests require a trusted origin:
+
+```text
+GET    /api/trips
+POST   /api/trips
+GET    /api/trips/:tripId
+PATCH  /api/trips/:tripId
+DELETE /api/trips/:tripId
+```
+
+Apply pending migrations to an existing development database without deleting its data:
+
+```bash
+npm exec -w @gosmart/api -- prisma migrate deploy
+```
+
+Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`. Unexpected failures return a generic JSON error without stack traces or database details.
+
+To verify the map manually:
+
+1. Confirm the root `.env` contains `VITE_GEOAPIFY_MAP_API_KEY`.
+2. Run `npm run dev` and sign in at `http://localhost:5173`.
+3. Confirm the dashboard map loads St. John's and that pan, zoom, compass, fullscreen, and scale controls work.
+4. Search for and select an origin and destination; confirm blue and red markers appear.
+5. Select **Get directions** and confirm the blue route, distance, travel time, and instructions appear.
+6. Add an intermediate stop, calculate again, and confirm the stop marker and multi-leg route are shown in the selected order.
+7. Change a selected location and confirm the previous route disappears.
+8. Calculate a route, enable the development simulator, select **Start navigation**, and confirm the position, remaining distance, ETA, and upcoming instruction update.
+9. Select **Save this trip**, then enable **Simulate wrong turn** and confirm the deviation follows a road, **Route updated** appears, and movement continues along the recalculated route.
+10. Continue to the intermediate stop and destination. Confirm the remaining route shrinks, the camera follows the marker, the arrow turns with movement, and **Destination reached** appears.
+11. Open **History** and confirm the trip is `COMPLETED` with the intermediate stop marked visited. Reopen it and confirm it remains saved without another save action.
+12. Delete the trip, cancel the confirmation once, then confirm deletion and confirm History shows **No saved trips yet.**
+13. Select **My location**, respond to the browser prompt, and confirm the blue marker, accuracy circle, reverse-geocoded label, and recentering behavior.
+14. Select **Choose origin**, click another map position, and confirm the marker moves without persisting the coordinates after a refresh.
+15. Temporarily remove the public map variable and restart Vite to confirm the credential guidance is shown instead of a broken map.
+
+Automated map tests replace MapLibre with an in-process mock. Place, route, GPS, live-navigation, and trip tests mock Geoapify and browser API responses where external calls would otherwise occur. They verify configuration, controls, markers, debounce behavior, provider normalization, ordered stopovers, route geometry, navigation progress, sustained off-route rerouting, simulator behavior, trip persistence, safe failures, and cleanup without contacting Geoapify. Trip API tests use the isolated test database.
 
 ## Local database
 
@@ -110,7 +220,7 @@ curl -i -b /tmp/gosmart-cookies.txt \
 
 ### Frontend authentication flow
 
-React Router provides `/login`, `/register`, and the protected temporary `/dashboard`. The authentication context restores the session through `GET /api/auth/me` before rendering protected content. Authenticated visitors are redirected away from login and registration; expired or invalid sessions return to login. The browser owns the HTTP-only cookie—frontend code stores neither passwords nor session tokens in web storage. The light, Material-inspired component system uses GoSmart's blue branding and leaves a clear dashboard surface for the future map and trip-planning interface.
+React Router provides `/login`, `/register`, and the protected `/dashboard`. The authentication context restores the session through `GET /api/auth/me` before rendering protected content. Authenticated visitors are redirected away from login and registration; expired or invalid sessions return to login. The browser owns the HTTP-only cookie—frontend code stores neither passwords nor session tokens in web storage. The light, Material-inspired component system uses GoSmart's blue branding and gives the interactive map a practical, familiar dashboard surface.
 
 To verify in a browser:
 
@@ -118,7 +228,7 @@ To verify in a browser:
 2. Apply migrations with `npm exec -w @gosmart/api -- prisma migrate deploy`.
 3. Start both workspaces with `npm run dev`.
 4. Open `http://localhost:5173/register` and create an account.
-5. Confirm the temporary dashboard greets you, then refresh to verify session restoration.
+5. Confirm the dashboard greets you and displays the St. John's map, then refresh to verify session restoration.
 6. Sign out and confirm the protected dashboard redirects to login.
 7. Sign in again at `http://localhost:5173/login`.
 
@@ -152,9 +262,9 @@ Production output is written to each workspace's `dist` directory. Vite's `previ
 
 ## Workspaces
 
-- `apps/web` — React Router interface, authentication context, and Tailwind CSS pages
-- `apps/api` — Express HTTP API and Prisma client configuration
-- `packages/shared` — types shared across application boundaries
+- `apps/web` — React Router interface, authentication context, MapLibre map, and Tailwind CSS pages
+- `apps/api` — Express HTTP API, Geoapify place/routing adapters, and Prisma client configuration
+- `packages/shared` — authentication-independent contracts shared across application boundaries
 - `compose.yaml` — local PostgreSQL development infrastructure
 - `docs` — architectural decisions and development documentation
 
