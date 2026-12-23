@@ -23,6 +23,10 @@ interface GeoapifyResult {
   state?: unknown;
   country?: unknown;
   postcode?: unknown;
+  opening_hours?: unknown;
+  wheelchair?: unknown;
+  timezone?: unknown;
+  facilities?: unknown;
 }
 
 interface GeoapifyResponse {
@@ -74,12 +78,33 @@ function normalizeResult(value: unknown): LocationResult | null {
     ["state", result.state],
     ["country", result.country],
     ["postcode", result.postcode],
+    ["openingHours", result.opening_hours],
   ] as const) {
     const stringValue = optionalString(raw);
     if (stringValue) normalized[key] = stringValue;
   }
 
+  const wheelchair = optionalString(result.wheelchair) ?? facilityWheelchair(result.facilities);
+  if (wheelchair) normalized.wheelchair = wheelchair;
+  const timezone = timezoneName(result.timezone);
+  if (timezone) normalized.timezone = timezone;
+
   return normalized;
+}
+
+function facilityWheelchair(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const facilities = value as Record<string, unknown>;
+  if (typeof facilities.wheelchair === "boolean") return facilities.wheelchair ? "yes" : "no";
+  return optionalString(facilities.wheelchair) ?? optionalString(facilities.wheelchair_access);
+}
+
+function timezoneName(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "object" && value !== null && "name" in value) {
+    return optionalString((value as { name?: unknown }).name);
+  }
+  return undefined;
 }
 
 export class GeoapifyProvider implements PlaceProvider {

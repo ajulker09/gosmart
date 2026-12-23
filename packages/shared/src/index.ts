@@ -18,6 +18,37 @@ export interface LocationResult {
   state?: string;
   country?: string;
   postcode?: string;
+  openingHours?: string;
+  wheelchair?: string;
+  timezone?: string;
+}
+
+export type ConstraintStrength = "hard" | "soft";
+export type ConstraintStatus = "satisfied" | "violated" | "unknown" | "not_applicable";
+export type ProposalFeasibility = "feasible" | "infeasible" | "unknown";
+
+export interface ConstraintEvaluation {
+  constraintId: string;
+  constraintType: string;
+  strength: ConstraintStrength;
+  requiredValue: string;
+  actualValue: string | null;
+  status: ConstraintStatus;
+  evidence: string[];
+  explanation: string;
+}
+
+export interface ConstraintConflict {
+  constraintId: string;
+  constraintType: string;
+  explanation: string;
+  alternatives: string[];
+}
+
+export interface ProposalStopDuration {
+  name: string;
+  durationSeconds: number;
+  isEstimate: boolean;
 }
 
 export interface LocationResultsResponse {
@@ -82,6 +113,8 @@ export interface CreateTripRequest {
   estimatedDurationSeconds: number;
   stops: TripStopInput[];
   totalDistanceMeters: number;
+  arrivalDeadline?: string | undefined;
+  constraints?: unknown;
 }
 
 export interface SavedTripStop extends TripStopInput {
@@ -99,6 +132,8 @@ export interface SavedTrip {
   totalDistanceMeters: number;
   tripId: string;
   updatedAt: string;
+  arrivalDeadline?: string | null;
+  constraints?: unknown;
 }
 
 export interface TripResponse {
@@ -127,6 +162,20 @@ export interface TripProposal {
   assumptions: string[];
   unresolvedConstraints: string[];
   explanation: string;
+  estimatedTripDurationSeconds?: number;
+  estimatedArrivalAt?: string | null;
+  departureAt?: string | null;
+  timezone?: string | null;
+  detourDistanceMeters?: number | null;
+  detourDurationSeconds?: number | null;
+  stopDurations?: ProposalStopDuration[];
+  constraintEvaluations?: ConstraintEvaluation[];
+  conflicts?: ConstraintConflict[];
+  feasibility?: ProposalFeasibility;
+  canConfirm?: boolean;
+  requiresUnknownAcknowledgement?: boolean;
+  rankingExplanation?: string | null;
+  arrivalDeadlineAt?: string | null;
 }
 
 export interface AiLocationRequest {

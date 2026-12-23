@@ -45,7 +45,65 @@ export const preferenceCategorySchema = z.enum([
   "accessibility",
   "route_preference",
   "other",
+  "departure_time",
+  "maximum_duration",
+  "fuel",
+  "opening_hours",
 ]);
+
+export const constraintTypeSchema = z.enum([
+  "arrival_deadline",
+  "departure_time",
+  "maximum_duration",
+  "maximum_detour_distance",
+  "maximum_detour_duration",
+  "maximum_total_detour_duration",
+  "maximum_budget",
+  "required_stop",
+  "required_stop_order",
+  "required_stop_duration",
+  "accessibility",
+  "fuel_required",
+  "fuel_range",
+  "opening_hours",
+  "minimize_driving_time",
+  "minimize_distance",
+  "minimize_detours",
+  "prefer_business",
+  "prefer_category",
+  "prefer_lower_cost",
+  "prefer_convenient_stop",
+  "prefer_stop_duration",
+  "prefer_accessibility",
+]);
+
+export const structuredConstraintSchema = z.object({
+  id: z.string().min(1).max(80),
+  type: constraintTypeSchema,
+  strength: constraintStrengthSchema,
+  wording: z.string().min(1).max(500),
+  target: z.string().min(1).max(300).nullable(),
+  timestamp: z.string().min(1).max(40).nullable(),
+  durationSeconds: z.number().int().min(0).max(604_800).nullable(),
+  distanceMeters: z.number().int().min(0).max(10_000_000).nullable(),
+  amount: z.number().nonnegative().max(1_000_000).nullable(),
+  currency: z.string().length(3).nullable(),
+  rangeMeters: z.number().int().min(0).max(2_000_000).nullable(),
+});
+
+const constraintChangeSchema = z.object({
+  operation: z.enum(["set", "add", "remove", "clear", "relax"]),
+  type: constraintTypeSchema,
+  strength: constraintStrengthSchema.nullable(),
+  wording: z.string().min(1).max(500).nullable(),
+  target: z.string().min(1).max(300).nullable(),
+  timestamp: z.string().min(1).max(40).nullable(),
+  durationSeconds: z.number().int().min(0).max(604_800).nullable(),
+  distanceMeters: z.number().int().min(0).max(10_000_000).nullable(),
+  amount: z.number().nonnegative().max(1_000_000).nullable(),
+  currency: z.string().length(3).nullable(),
+  rangeMeters: z.number().int().min(0).max(2_000_000).nullable(),
+});
 
 const preferenceChangeSchema = z.object({
   category: preferenceCategorySchema,
@@ -112,6 +170,8 @@ export const intentExtractionSchema = z.object({
   waypointChanges: z.array(waypointChangeSchema).max(20),
   stopDurationChanges: z.array(stopDurationChangeSchema).max(20),
   preferenceChanges: z.array(preferenceChangeSchema).max(30),
+  constraintChanges: z.array(constraintChangeSchema).max(30),
+  allowReorderChange: z.boolean().nullable(),
   missingOrAmbiguous: z.array(tripIssueSchema).max(20),
   clarificationQuestion: z.string().min(1).max(500).nullable(),
   assistantMessage: z.string().min(1).max(1_000),
@@ -136,9 +196,15 @@ export const structuredTripIntentSchema = z.object({
   arrivalDeadline: tripPreferenceSchema.nullable(),
   budget: tripPreferenceSchema.nullable(),
   maximumDetour: tripPreferenceSchema.nullable(),
+  departureTime: tripPreferenceSchema.nullable(),
+  maximumDuration: tripPreferenceSchema.nullable(),
+  fuelRequirements: z.array(tripPreferenceSchema).max(10),
+  openingHoursRequirements: z.array(tripPreferenceSchema).max(10),
   accessibilityRequirements: z.array(tripPreferenceSchema).max(20),
   routePreferences: z.array(tripPreferenceSchema).max(20),
   otherPreferences: z.array(tripPreferenceSchema).max(20),
+  allowReorder: z.boolean(),
+  constraints: z.array(structuredConstraintSchema).max(40),
   missingOrAmbiguous: z.array(tripIssueSchema).max(20),
   destinationSelection: storedLocationSelectionSchema.nullable(),
   waypointSelections: z.array(storedLocationSelectionSchema.nullable()).max(10),
@@ -149,6 +215,9 @@ export type IntentExtraction = z.infer<typeof intentExtractionSchema>;
 export type StructuredTripIntent = z.infer<typeof structuredTripIntentSchema>;
 export type TripIssue = z.infer<typeof tripIssueSchema>;
 export type TripPreference = z.infer<typeof tripPreferenceSchema>;
+export type ConstraintType = z.infer<typeof constraintTypeSchema>;
+export type StructuredConstraint = z.infer<typeof structuredConstraintSchema>;
+export type ConstraintChange = z.infer<typeof constraintChangeSchema>;
 export type CandidateSelection = z.infer<typeof candidateSelectionSchema>;
 export type PlaceSearch = z.infer<typeof placeSearchSchema>;
 export type LocationResolution = z.infer<typeof locationResolutionSchema>;
@@ -164,9 +233,15 @@ export function createEmptyTripIntent(): StructuredTripIntent {
     arrivalDeadline: null,
     budget: null,
     maximumDetour: null,
+    departureTime: null,
+    maximumDuration: null,
+    fuelRequirements: [],
+    openingHoursRequirements: [],
     accessibilityRequirements: [],
     routePreferences: [],
     otherPreferences: [],
+    allowReorder: false,
+    constraints: [],
     missingOrAmbiguous: [],
     destinationSelection: null,
     waypointSelections: [],
