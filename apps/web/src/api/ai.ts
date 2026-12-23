@@ -1,7 +1,7 @@
 import type { AiChatResponse, LocationResult, ProposalConfirmationResponse, SavedTrip, TripProposal } from "@gosmart/shared";
 import { ApiError } from "./auth";
 
-const CHAT_TIMEOUT_MS = 30_000;
+const CHAT_TIMEOUT_MS = 45_000;
 export type ChatLocationStatus = "granted" | "denied" | "unavailable" | "timeout" | "stale";
 
 export interface ChatLocationPayload extends LocationResult {

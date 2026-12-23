@@ -80,12 +80,12 @@ export interface PlannerResult {
   assumptions: string[];
 }
 
-const MAX_TOOL_CALLS = 12;
-const PLANNING_DEADLINE_MS = 25_000;
+export const MAX_TOOL_CALLS = 12;
+export const PLANNING_DEADLINE_MS = 40_000;
 const STALE_LOCATION_MS = 5 * 60_000;
-const MAX_ALONG_ROUTE_EVALUATIONS = 3;
+export const MAX_ALONG_ROUTE_EVALUATIONS = 3;
 
-interface ToolRuntime {
+export interface ToolRuntime {
   userId: string;
   deadline: number;
   traces: PlannerTrace[];
@@ -96,7 +96,7 @@ interface ToolRuntime {
   reusedCalls: number;
 }
 
-function alreadyResolvedSearch(
+export function alreadyResolvedSearch(
   search: PlaceSearch,
   locations: ResolvedLocation[],
   intent: StructuredTripIntent,
@@ -111,7 +111,7 @@ function alreadyResolvedSearch(
   });
 }
 
-function inferPlaceSearch(intent: StructuredTripIntent): PlaceSearch | null {
+export function inferPlaceSearch(intent: StructuredTripIntent): PlaceSearch | null {
   if (intent.destination && isGenericCategoryQuery(intent.destination.text)) {
     return { query: intent.destination.text, mode: "nearby", role: "destination" };
   }
@@ -139,14 +139,14 @@ function signature(name: string, args: unknown): string {
   return `${name}:${JSON.stringify(args)}`;
 }
 
-function findLocation(
+export function findLocation(
   locations: ResolvedLocation[],
   field: LocationField,
 ): ResolvedLocation | undefined {
   return locations.find((location) => location.field === field);
 }
 
-function upsertLocation(
+export function upsertLocation(
   locations: ResolvedLocation[],
   next: ResolvedLocation,
 ): ResolvedLocation[] {
@@ -154,7 +154,7 @@ function upsertLocation(
   return [...remaining, next];
 }
 
-function contextCoordinate(
+export function contextCoordinate(
   locations: ResolvedLocation[],
   currentLocation: LocationResult | null,
 ): Coordinate | null {
@@ -164,7 +164,7 @@ function contextCoordinate(
   return null;
 }
 
-function geographicContext(
+export function geographicContext(
   locations: ResolvedLocation[],
   currentLocation: LocationResult | null,
   field: LocationField,
@@ -221,7 +221,7 @@ function hasLocalMatch(candidates: LocationResult[], city: string | null): boole
   ));
 }
 
-function sampleRoutePoints(route: ComputedRoute, count: number): Coordinate[] {
+export function sampleRoutePoints(route: ComputedRoute, count: number): Coordinate[] {
   const points = route.geometry.coordinates.flat();
   if (points.length === 0) return [];
   const samples: Coordinate[] = [];
@@ -233,7 +233,7 @@ function sampleRoutePoints(route: ComputedRoute, count: number): Coordinate[] {
   return samples;
 }
 
-function asCandidates(result: ToolResult<unknown>): LocationResult[] {
+export function asCandidates(result: ToolResult<unknown>): LocationResult[] {
   if (!result.success || typeof result.data !== "object" || result.data === null) return [];
   if (!("candidates" in result.data) || !Array.isArray(result.data.candidates)) return [];
   return result.data.candidates.filter((value): value is LocationResult =>
@@ -245,13 +245,13 @@ function asCandidates(result: ToolResult<unknown>): LocationResult[] {
   );
 }
 
-function asRoute(result: ToolResult<unknown>): ComputedRoute | null {
+export function asRoute(result: ToolResult<unknown>): ComputedRoute | null {
   if (!result.success || typeof result.data !== "object" || result.data === null) return null;
   if (!("distanceMeters" in result.data) || !("geometry" in result.data)) return null;
   return result.data as ComputedRoute;
 }
 
-function tripFields(intent: StructuredTripIntent): Array<{ field: LocationField; query: string }> {
+export function tripFields(intent: StructuredTripIntent): Array<{ field: LocationField; query: string }> {
   const fields: Array<{ field: LocationField; query: string }> = [];
   if (intent.origin) fields.push({ field: "origin", query: intent.origin.text });
   if (intent.destination) fields.push({ field: "destination", query: intent.destination.text });
@@ -261,11 +261,11 @@ function tripFields(intent: StructuredTripIntent): Array<{ field: LocationField;
   return fields;
 }
 
-function locationUnchanged(previous: ResolvedLocation | undefined, query: string): boolean {
+export function locationUnchanged(previous: ResolvedLocation | undefined, query: string): boolean {
   return Boolean(previous && previous.query === query && previous.status === "resolved" && previous.selected);
 }
 
-async function executeTool(
+export async function executeTool(
   runtime: ToolRuntime,
   name: string,
   args: unknown,
@@ -306,7 +306,7 @@ async function executeTool(
   return result;
 }
 
-function pending(
+export function pending(
   kind: PendingClarification["kind"],
   field: LocationField | null,
   question: string,
@@ -334,7 +334,7 @@ function resultBase(request: PlannerRequest, runtime: ToolRuntime): Omit<
   };
 }
 
-async function labelCurrentLocation(location: LocationResult): Promise<LocationResult> {
+export async function labelCurrentLocation(location: LocationResult): Promise<LocationResult> {
   try {
     const reverse = await geoapifyProvider.reverseGeocode(location.latitude, location.longitude);
     if (!reverse) return { ...location, label: location.label || "Current location", resultType: "gps" };
@@ -354,7 +354,7 @@ async function labelCurrentLocation(location: LocationResult): Promise<LocationR
   }
 }
 
-function gpsLocation(location: LocationResult): LocationResult {
+export function gpsLocation(location: LocationResult): LocationResult {
   return {
     id: location.id.startsWith("gps:")
       ? location.id
@@ -371,13 +371,13 @@ function gpsLocation(location: LocationResult): LocationResult {
   };
 }
 
-function isStale(capturedAt: string | null): boolean {
+export function isStale(capturedAt: string | null): boolean {
   if (!capturedAt) return false;
   const timestamp = Date.parse(capturedAt);
   return Number.isFinite(timestamp) && Date.now() - timestamp > STALE_LOCATION_MS;
 }
 
-function originNeedsCurrentLocation(
+export function originNeedsCurrentLocation(
   intent: StructuredTripIntent,
   extraction: IntentExtraction,
 ): boolean {
@@ -386,23 +386,19 @@ function originNeedsCurrentLocation(
   return intent.origin === null && (intent.destination !== null || intent.waypoints.length > 0);
 }
 
-function hasExplicitOrigin(intent: StructuredTripIntent, extraction: IntentExtraction): boolean {
+export function hasExplicitOrigin(intent: StructuredTripIntent, extraction: IntentExtraction): boolean {
   if (extraction.originUsesCurrentLocation) return false;
   return Boolean(intent.origin && !isCurrentLocationQuery(intent.origin.text));
 }
 
-async function resolveNamedLocation(
-  runtime: ToolRuntime,
+export function reuseNamedLocation(
   field: LocationField,
   query: string,
   previous: ResolvedLocation | undefined,
-  context: Coordinate | null,
-  geography: GeographicContext,
   extraction: IntentExtraction,
   message: string,
   pendingClarification: PendingClarification | null,
-  counterpartQuery: string | null,
-): Promise<{ location: ResolvedLocation; assumption: string | null; clarification: string | null }> {
+): { location: ResolvedLocation; assumption: string | null; clarification: string | null } | null {
   if (locationUnchanged(previous, query)) {
     return { location: previous!, assumption: null, clarification: null };
   }
@@ -431,6 +427,23 @@ async function resolveNamedLocation(
       };
     }
   }
+  return null;
+}
+
+export async function resolveNamedLocation(
+  runtime: ToolRuntime,
+  field: LocationField,
+  query: string,
+  previous: ResolvedLocation | undefined,
+  context: Coordinate | null,
+  geography: GeographicContext,
+  extraction: IntentExtraction,
+  message: string,
+  pendingClarification: PendingClarification | null,
+  counterpartQuery: string | null,
+): Promise<{ location: ResolvedLocation; assumption: string | null; clarification: string | null }> {
+  const reused = reuseNamedLocation(field, query, previous, extraction, message, pendingClarification);
+  if (reused) return reused;
 
   const geocodeArgs = {
     query,
@@ -494,7 +507,7 @@ async function resolveNamedLocation(
   return finishGeocode(field, query, candidates, context, geography, pendingClarification, counterpartQuery);
 }
 
-function finishGeocode(
+export function finishGeocode(
   field: LocationField,
   query: string,
   candidates: LocationResult[],
@@ -662,7 +675,7 @@ async function resolvePlaceSearch(
   };
 }
 
-function buildProposal(
+export function buildProposal(
   previous: TripProposal | null,
   origin: LocationResult,
   destination: LocationResult,

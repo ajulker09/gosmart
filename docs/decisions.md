@@ -206,7 +206,7 @@ Search, directions, route rendering, and planning controls remain outside this s
 
 ## 026 — Allowlisted agent tools and application-owned confirmation
 
-**Status:** Accepted
+**Status:** Superseded in part by decision 028
 
 **Decision:** Expose only named, Zod-validated GoSmart services through a server-side tool registry. Let OpenAI request read-only planning tools through the Responses API, but keep execution, authorization, timeouts, call limits, repeated-failure detection, and result validation in TypeScript. Store one expiring proposal in authentication-session memory. Exclude `save_trip` from model-visible tools and permit it only from the authenticated confirmation endpoint with a matching proposal identifier and revision.
 
@@ -214,8 +214,16 @@ Search, directions, route rendering, and planning controls remain outside this s
 
 ## 027 — Deterministic conversational planning with stored location candidates
 
-**Status:** Accepted
+**Status:** Superseded in part by decision 028
 
 **Decision:** Keep OpenAI Structured Outputs for intent extraction, then resolve locations, reuse stored candidates, request browser geolocation, search nearby or along a route, and calculate proposals in bounded TypeScript services. Store pending clarification, verified candidates, selected coordinates, current-location status, and a short tool cache in the existing authentication-session conversation store. Ask the frontend for GPS only when the origin is missing or explicitly refers to the user's position, resume the same pending message after coordinates arrive, and never geocode phrases that mean current location. Rank geocoding candidates by administrative city, country, proximity, and query coverage rather than by a place name that merely contains a city token. Retry with local city and country context when the first provider results miss that geography. Select a stored candidate directly when the user answers a clarification. Match later stop changes against both the original query and the resolved place name, then remap remaining verified waypoints by query so unchanged stops keep their coordinates. When a clarification answer selects a stored candidate, keep the original location query even if the model rewrites that field to the candidate address. Rank named places with the counterpart city when the user names one, rather than an unrelated previous GPS city. Discard provider results that share no words with a specific multi-word query instead of treating leftover nearby cities as matches. Ask for confirmation when the only match adds unmatched words to the requested place name, such as a park whose name merely contains the requested building. Recover from a repeated clarification by choosing the top verified candidate and disclosing that choice. Keep confirmation, persistence, session isolation, and manual Directions unchanged. The map's My Location control and AI Chat share the same one-shot browser geolocation helper.
 
 **Rationale:** The earlier loop re-geocoded every turn and treated each message as a new plan, so candidate answers produced the same ambiguity questions. An LLM tool-calling loop also spent its bounded rounds on routine geocoding and along-route search. Deterministic planning reuses verified coordinates, keeps execution within the existing call and time limits, and leaves the model responsible for interpreting language rather than executing the plan.
+
+## 028 — Hybrid LLM execution plans with application-owned validation
+
+**Status:** Accepted
+
+**Decision:** After structured intent extraction, ask OpenAI for a second schema-constrained execution plan. The plan names allowlisted tools, step order, and dependencies. TypeScript validates the plan, fills coordinates only from verified locations or GPS, executes the steps, and evaluates results. Failed tools, invalid plans, and incomplete results are returned to the model as structured feedback so it can generate a revised plan, within two replans and the existing tool-call bound. Ranking, stored-candidate selection, current-location handling, proposal construction, confirmation, and persistence remain application services. The earlier deterministic planner is retained as those execution services and as a regression harness; production orchestration no longer uses it to choose tool order. The chat client timeout is 45 seconds so intent extraction, planning, optional replanning, and provider calls can finish.
+
+**Rationale:** A deterministic planner made tool order reliable, but it also meant the model never directed execution. A schema-constrained plan restores genuine LLM control while keeping authorization, coordinate trust, confirmation, and failure bounds in TypeScript.

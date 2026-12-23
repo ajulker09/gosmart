@@ -43,6 +43,8 @@ beforeEach(() => {
     toolCache: [],
     lastClarificationKey: null,
     assumptions: [],
+    llmPlan: null,
+    replanAttempts: 0,
   });
   vi.spyOn(aiService, "extractIntent").mockResolvedValue(
     modelResult(extractedIntent({
@@ -108,6 +110,8 @@ describe("AI chat API integration", () => {
       toolCache: [],
       lastClarificationKey: "current_location:origin",
       assumptions: [],
+      llmPlan: null,
+      replanAttempts: 0,
     });
     const agent = await authenticatedAgent();
     const response = await agent

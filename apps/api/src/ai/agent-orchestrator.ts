@@ -1,13 +1,39 @@
 import type { LocationResult, TripProposal } from "@gosmart/shared";
 import type { IntentExtraction, StructuredTripIntent } from "./ai.schemas.js";
-import type { ConversationState } from "./conversation.store.js";
-import type { CurrentLocationStatus } from "./conversation.store.js";
+import { aiService, summarizeLocations, type TokenUsage } from "./ai.service.js";
+import type { ConversationState, CurrentLocationStatus } from "./conversation.store.js";
 import {
+  validateExecutionPlan,
+  type ExecutionPlan,
+} from "./execution-plan.js";
+import { executeValidatedPlan, type PlanFailure } from "./plan-executor.js";
+import {
+  displayName,
+  resolvedFromCandidate,
+  type PendingClarification,
+  type ResolvedLocation,
+  type StoredCandidate,
+} from "./location-resolution.js";
+import {
+  PLANNING_DEADLINE_MS,
   PlanningLimitError,
   PlanningTimeoutError,
-  tripPlanner,
+  buildProposal,
+  findLocation,
+  gpsLocation,
+  hasExplicitOrigin,
+  inferPlaceSearch,
+  isStale,
+  labelCurrentLocation,
+  originNeedsCurrentLocation,
+  pending,
+  tripFields,
+  upsertLocation,
   type PlannerTrace,
+  type ToolRuntime,
 } from "./trip-planner.js";
+
+const MAX_REPLAN_ATTEMPTS = 2;
 
 export interface ToolTrace {
   tool: string;
@@ -23,7 +49,7 @@ export interface OrchestrationResult {
   explanation: string;
   plan: Array<{ tool: string; arguments: unknown }>;
   traces: ToolTrace[];
-  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+  usage: TokenUsage;
   locationRequest: { purpose: "origin" } | null;
   locations: ConversationState["locations"];
   pendingClarification: ConversationState["pendingClarification"];
@@ -33,6 +59,8 @@ export interface OrchestrationResult {
   toolCache: ConversationState["toolCache"];
   lastClarificationKey: string | null;
   assumptions: string[];
+  llmPlan: ExecutionPlan | null;
+  replanAttempts: number;
 }
 
 export interface OrchestrationRequest {
@@ -46,35 +74,309 @@ export interface OrchestrationRequest {
   locationStatus: CurrentLocationStatus | null;
 }
 
+type CreatePlan = typeof aiService.generateExecutionPlan;
+
+function emptyUsage(): TokenUsage {
+  return { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+}
+
+function addUsage(total: TokenUsage, next: TokenUsage): TokenUsage {
+  return {
+    inputTokens: total.inputTokens + next.inputTokens,
+    outputTokens: total.outputTokens + next.outputTokens,
+    totalTokens: total.totalTokens + next.totalTokens,
+  };
+}
+
+function resultFromState(
+  runtime: ToolRuntime,
+  extras: Omit<OrchestrationResult, "plan" | "traces" | "toolCache">,
+): OrchestrationResult {
+  return {
+    ...extras,
+    plan: runtime.plan,
+    traces: runtime.traces,
+    toolCache: runtime.cache,
+  };
+}
+
 export class AgentOrchestrator {
+  constructor(private readonly createPlan: CreatePlan = (request) => aiService.generateExecutionPlan(request)) {}
+
   async run(request: OrchestrationRequest): Promise<OrchestrationResult> {
-    const planned = await tripPlanner.plan({
+    const runtime: ToolRuntime = {
       userId: request.userId,
-      message: request.message,
-      tripIntent: request.tripIntent,
-      extraction: request.extraction,
-      state: request.state,
-      currentLocation: request.currentLocation,
-      currentLocationCapturedAt: request.currentLocationCapturedAt,
-      locationStatus: request.locationStatus,
-    });
-    return {
-      proposal: planned.proposal,
-      clarificationQuestion: planned.clarificationQuestion,
-      explanation: planned.explanation,
-      plan: planned.plan,
-      traces: planned.traces,
-      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-      locationRequest: planned.locationRequest,
-      locations: planned.locations,
-      pendingClarification: planned.pendingClarification,
-      currentLocation: planned.currentLocation,
-      currentLocationStatus: planned.currentLocationStatus,
-      currentLocationCapturedAt: planned.currentLocationCapturedAt,
-      toolCache: planned.toolCache,
-      lastClarificationKey: planned.lastClarificationKey,
-      assumptions: planned.assumptions,
+      deadline: Date.now() + PLANNING_DEADLINE_MS,
+      traces: [],
+      plan: [],
+      cache: [...request.state.toolCache],
+      failedCalls: new Map(),
+      newCalls: 0,
+      reusedCalls: 0,
     };
+    let usage = emptyUsage();
+    let locations = request.state.locations.filter((location) => {
+      const matchesIntent = tripFields(request.tripIntent).some(
+        (field) => field.field === location.field && field.query === location.query,
+      );
+      const keepsGpsOrigin = location.field === "origin" && location.selected?.resultType === "gps";
+      return matchesIntent || keepsGpsOrigin;
+    });
+    let currentLocation = request.state.currentLocation;
+    let currentLocationStatus = request.state.currentLocationStatus;
+    let currentLocationCapturedAt = request.state.currentLocationCapturedAt;
+    let pendingClarification = request.state.pendingClarification;
+
+    if (request.currentLocation) {
+      currentLocation = await labelCurrentLocation(gpsLocation(request.currentLocation));
+      currentLocationStatus = "resolved";
+      currentLocationCapturedAt = request.currentLocationCapturedAt ?? new Date().toISOString();
+    } else if (request.locationStatus && request.locationStatus !== "resolved" && request.locationStatus !== "unknown") {
+      currentLocationStatus = request.locationStatus;
+    }
+
+    const explicitOrigin = hasExplicitOrigin(request.tripIntent, request.extraction);
+    const needsCurrentLocation = !explicitOrigin && originNeedsCurrentLocation(request.tripIntent, request.extraction);
+    if (needsCurrentLocation) {
+      if (currentLocation && isStale(currentLocationCapturedAt) && currentLocationStatus === "resolved") {
+        currentLocationStatus = "stale";
+      }
+      if (!currentLocation || currentLocationStatus === "stale") {
+        if (currentLocationStatus === "denied" || currentLocationStatus === "unavailable" || currentLocationStatus === "timeout") {
+          const question = "I couldn't access your current location. Where should I start?";
+          pendingClarification = pending("missing_origin", "origin", question, pendingClarification);
+          return resultFromState(runtime, {
+            proposal: null,
+            clarificationQuestion: question,
+            explanation: question,
+            usage,
+            locationRequest: null,
+            locations,
+            pendingClarification,
+            currentLocation,
+            currentLocationStatus,
+            currentLocationCapturedAt,
+            lastClarificationKey: pendingClarification.key,
+            assumptions: [],
+            llmPlan: null,
+            replanAttempts: 0,
+          });
+        }
+        const question = "I need your current location to start from where you are.";
+        pendingClarification = pending("current_location", "origin", question, pendingClarification);
+        return resultFromState(runtime, {
+          proposal: null,
+          clarificationQuestion: null,
+          explanation: question,
+          usage,
+          locationRequest: { purpose: "origin" },
+          locations,
+          pendingClarification,
+          currentLocation,
+          currentLocationStatus: "requested",
+          currentLocationCapturedAt,
+          lastClarificationKey: pendingClarification.key,
+          assumptions: [],
+          llmPlan: null,
+          replanAttempts: 0,
+        });
+      }
+      const originCandidate: StoredCandidate = {
+        candidateId: currentLocation.id,
+        rank: 1,
+        location: currentLocation,
+        score: 100,
+        distanceMeters: 0,
+      };
+      locations = upsertLocation(
+        locations,
+        resolvedFromCandidate("origin", request.tripIntent.origin?.text ?? "current location", originCandidate, [originCandidate]),
+      );
+    }
+
+    if (!request.tripIntent.destination && request.extraction.placeSearch?.role !== "destination" && !inferPlaceSearch(request.tripIntent)) {
+      const question = "Where would you like to go?";
+      pendingClarification = pending("missing_destination", "destination", question, pendingClarification);
+      return resultFromState(runtime, {
+        proposal: null,
+        clarificationQuestion: question,
+        explanation: question,
+        usage,
+        locationRequest: null,
+        locations,
+        pendingClarification,
+        currentLocation,
+        currentLocationStatus,
+        currentLocationCapturedAt,
+        lastClarificationKey: pendingClarification.key,
+        assumptions: [],
+        llmPlan: null,
+        replanAttempts: 0,
+      });
+    }
+
+    let previousPlan: ExecutionPlan | null = null;
+    let failures: PlanFailure[] = [];
+    let replanAttempts = 0;
+    let lastAssumptions: string[] = [];
+
+    while (replanAttempts <= MAX_REPLAN_ATTEMPTS) {
+      const planned = await this.createPlan({
+        message: request.message,
+        tripIntent: request.tripIntent,
+        extraction: request.extraction,
+        locations: summarizeLocations(locations),
+        currentLocationAvailable: Boolean(currentLocation),
+        previousPlan,
+        failures,
+      });
+      usage = addUsage(usage, planned.usage);
+      previousPlan = planned.plan;
+      const validated = validateExecutionPlan(planned.plan, request.tripIntent);
+      if (!validated.ok) {
+        failures = validated.issues.map((issue) => ({
+          stepId: issue.stepId,
+          tool: null,
+          code: "invalid_plan",
+          message: issue.message,
+          retryable: true,
+        }));
+        replanAttempts += 1;
+        continue;
+      }
+
+      const executed = await executeValidatedPlan({
+        validated: validated.value,
+        runtime,
+        intent: request.tripIntent,
+        extraction: request.extraction,
+        message: request.message,
+        locations,
+        currentLocation,
+        pendingClarification,
+      });
+      locations = executed.locations;
+      lastAssumptions = executed.assumptions;
+
+      if (executed.clarification) {
+        const kind = executed.clarification.status === "not_found" ? "location_not_found" : "location_choice";
+        pendingClarification = pending(kind, executed.clarification.field, executed.clarification.question, pendingClarification);
+        if (pendingClarification.askedCount >= 2) {
+          const stored = findLocation(locations, executed.clarification.field);
+          const chosen = stored?.candidates[0];
+          if (chosen) {
+            locations = upsertLocation(
+              locations,
+              resolvedFromCandidate(executed.clarification.field, stored?.query ?? "", chosen, stored?.candidates ?? []),
+            );
+            lastAssumptions.push(`I'll use ${displayName(chosen.location)}.`);
+            pendingClarification = null;
+          } else {
+            return resultFromState(runtime, {
+              proposal: null,
+              clarificationQuestion: executed.clarification.question,
+              explanation: executed.clarification.question,
+              usage,
+              locationRequest: null,
+              locations,
+              pendingClarification,
+              currentLocation,
+              currentLocationStatus,
+              currentLocationCapturedAt,
+              lastClarificationKey: pendingClarification.key,
+              assumptions: lastAssumptions,
+              llmPlan: planned.plan,
+              replanAttempts,
+            });
+          }
+        } else {
+          return resultFromState(runtime, {
+            proposal: null,
+            clarificationQuestion: executed.clarification.question,
+            explanation: executed.clarification.question,
+            usage,
+            locationRequest: null,
+            locations,
+            pendingClarification,
+            currentLocation,
+            currentLocationStatus,
+            currentLocationCapturedAt,
+            lastClarificationKey: pendingClarification.key,
+            assumptions: lastAssumptions,
+            llmPlan: planned.plan,
+            replanAttempts,
+          });
+        }
+        failures = [];
+        continue;
+      }
+
+      const origin = findLocation(locations, "origin")?.selected ?? null;
+      const destination = findLocation(locations, "destination")?.selected ?? null;
+      const waypoints = request.tripIntent.waypoints
+        .map((_, index) => findLocation(locations, `waypoint:${index}`)?.selected)
+        .filter((location): location is LocationResult => Boolean(location));
+
+      if (executed.failures.length === 0 && origin && destination && executed.route) {
+        const explanation = waypoints.length > 0
+          ? `Here's a route from ${displayName(origin)} to ${displayName(destination)} with ${waypoints.length === 1 ? "one stop" : `${waypoints.length} stops`}.`
+          : `Here's a route from ${displayName(origin)} to ${displayName(destination)}.`;
+        return resultFromState(runtime, {
+          proposal: buildProposal(
+            request.state.proposal,
+            origin,
+            destination,
+            waypoints,
+            executed.route,
+            request.tripIntent,
+            lastAssumptions,
+            explanation,
+          ),
+          clarificationQuestion: null,
+          explanation,
+          usage,
+          locationRequest: null,
+          locations,
+          pendingClarification: null,
+          currentLocation,
+          currentLocationStatus,
+          currentLocationCapturedAt,
+          lastClarificationKey: null,
+          assumptions: lastAssumptions,
+          llmPlan: planned.plan,
+          replanAttempts,
+        });
+      }
+
+      failures = executed.failures.length > 0
+        ? executed.failures
+        : [{
+            stepId: null,
+            tool: null,
+            code: "incomplete_plan",
+            message: "The plan finished without a verified origin, destination, and route.",
+            retryable: true,
+          }];
+      replanAttempts += 1;
+    }
+
+    const explanation = "I couldn't create a verified trip proposal. You can continue planning manually in Directions.";
+    return resultFromState(runtime, {
+      proposal: null,
+      clarificationQuestion: null,
+      explanation,
+      usage,
+      locationRequest: null,
+      locations,
+      pendingClarification,
+      currentLocation,
+      currentLocationStatus,
+      currentLocationCapturedAt,
+      lastClarificationKey: pendingClarification?.key ?? null,
+      assumptions: lastAssumptions,
+      llmPlan: previousPlan,
+      replanAttempts,
+    });
   }
 }
 

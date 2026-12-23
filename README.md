@@ -114,7 +114,7 @@ Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`
 
 ### AI Chat navigation
 
-AI Chat accepts natural-language trip requests. OpenAI extracts structured intent; TypeScript resolves locations, stores verified candidates, calculates routes, and builds a proposal. When a request omits an origin, the chat asks the browser for the same one-shot location used by **My location**, then resumes planning with those coordinates. Ambiguous places are stored with stable candidate identifiers so a later name, address, number, or delegated choice can be applied without searching again.
+AI Chat accepts natural-language trip requests. OpenAI extracts structured intent and then generates a schema-constrained execution plan. TypeScript validates that plan, executes the chosen allowlisted tools in the planned order, stores verified candidates, and builds a proposal from provider results. Failed tool calls are returned to the model for a bounded revised plan. When a request omits an origin, the chat asks the browser for the same one-shot location used by **My location**, then resumes planning with those coordinates. Ambiguous places are stored with stable candidate identifiers so a later name, address, number, or delegated choice can be applied without searching again.
 
 A successful plan appears on the existing map with provider distance and duration. The trip is saved only after **Confirm trip**. Rejecting a proposal or an AI failure leaves manual Directions available.
 

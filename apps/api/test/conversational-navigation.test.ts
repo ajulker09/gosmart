@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocationResult } from "@gosmart/shared";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
 import { ConversationStore } from "../src/ai/conversation.store.js";
 import { agentOrchestrator } from "../src/ai/agent-orchestrator.js";
-import { extractedIntent, modelResult } from "./ai.fixtures.js";
+import { conventionalPlan, extractedIntent, modelResult, planResult } from "./ai.fixtures.js";
 import { geoapifyProvider } from "../src/places/geoapify.provider.js";
 import { toolRegistry } from "../src/ai/tool-registry.js";
-import type { IntentExtractionResult } from "../src/ai/ai.service.js";
+import { aiService, type IntentExtractionResult } from "../src/ai/ai.service.js";
 
 const hard = (text: string) => ({ text, strength: "hard" as const });
 
@@ -45,6 +45,12 @@ function scriptedService(results: IntentExtractionResult[]) {
   );
   return { service, store };
 }
+
+beforeEach(() => {
+  vi.spyOn(aiService, "generateExecutionPlan").mockImplementation(async (request) =>
+    planResult(conventionalPlan(request.tripIntent, request.extraction)),
+  );
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

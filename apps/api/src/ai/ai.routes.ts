@@ -108,7 +108,9 @@ aiRouter.post(
         repeatedCallPrevention: traces.filter((trace) => trace.reused).map((trace) => trace.tool),
         executionPlan: result.orchestration?.plan ?? null,
         toolTraces: traces,
-        recoveryAttempts: traces.filter((trace) => !trace.result.success).length,
+        llmPlan: result.orchestration?.llmPlan ?? null,
+        replanAttempts: result.orchestration?.replanAttempts ?? 0,
+        recoveryAttempts: (result.orchestration?.replanAttempts ?? 0) + traces.filter((trace) => !trace.result.success).length,
         proposal: result.proposal,
         failureReason: result.proposal || result.locationRequest || result.clarificationQuestion
           ? null

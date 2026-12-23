@@ -298,7 +298,11 @@ export class AiChatService {
       extraction: modelResult.extraction,
       tripIntent: update.tripIntent,
       clarificationQuestion,
-      usage: modelResult.usage,
+      usage: {
+        inputTokens: modelResult.usage.inputTokens + (orchestration?.usage.inputTokens ?? 0),
+        outputTokens: modelResult.usage.outputTokens + (orchestration?.usage.outputTokens ?? 0),
+        totalTokens: modelResult.usage.totalTokens + (orchestration?.usage.totalTokens ?? 0),
+      },
       proposal,
       orchestration,
       locationRequest,
