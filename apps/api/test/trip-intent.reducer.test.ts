@@ -219,4 +219,44 @@ describe("structured trip intent reducer", () => {
     );
     expect(update.clarificationQuestion).toBe("Which Downtown do you mean?");
   });
+
+  it("replaces a resolved category stop when the user names the verified place", () => {
+    const current = createEmptyTripIntent();
+    current.origin = hardLocation("Harbourfront");
+    current.destination = hardLocation("Airport");
+    current.waypoints = [{ location: hardLocation("coffee shop"), stopDurationMinutes: null }];
+
+    const update = applyIntentExtraction(
+      current,
+      extractedIntent({
+        intent: "modify_trip",
+        waypointChanges: [
+          {
+            operation: "replace",
+            matchText: "Corner Cafe",
+            position: null,
+            waypoint: { location: hardLocation("gas station"), stopDurationMinutes: null },
+          },
+        ],
+      }),
+      [{
+        field: "waypoint:0",
+        query: "coffee shop",
+        status: "resolved",
+        candidates: [{
+          candidateId: "cafe-1",
+          rank: 1,
+          location: { id: "cafe-1", name: "Corner Cafe", label: "Corner Cafe, Toronto", latitude: 43.65, longitude: -79.4, resultType: "amenity" },
+          score: 100,
+          distanceMeters: 200,
+        }],
+        selectedCandidateId: "cafe-1",
+        selected: { id: "cafe-1", name: "Corner Cafe", label: "Corner Cafe, Toronto", latitude: 43.65, longitude: -79.4, resultType: "amenity" },
+      }],
+    );
+
+    expect(update.tripIntent.waypoints.map(({ location }) => location.text)).toEqual(["gas station"]);
+    expect(update.tripIntent.origin).toEqual(hardLocation("Harbourfront"));
+    expect(update.tripIntent.destination).toEqual(hardLocation("Airport"));
+  });
 });

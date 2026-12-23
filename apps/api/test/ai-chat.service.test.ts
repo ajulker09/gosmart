@@ -8,6 +8,7 @@ import {
   type IntentExtractionResult,
 } from "../src/ai/ai.service.js";
 import { extractedIntent, modelResult } from "./ai.fixtures.js";
+import { createEmptyConversationState } from "../src/ai/conversation.store.js";
 
 const hardLocation = (text: string) => ({ text, strength: "hard" as const });
 
@@ -56,7 +57,8 @@ describe("AI conversation service", () => {
     ]);
 
     const first = await service.chat("session-a", "user-a", "Take me to Signal Hill", null);
-    expect(first.message).toBe("Where would you like to start?");
+    expect(first.locationRequest).toEqual({ purpose: "origin" });
+    expect(first.message).toBe("I need your current location to start from where you are.");
 
     const second = await service.chat(
       "session-a", "user-a",
@@ -65,7 +67,7 @@ describe("AI conversation service", () => {
     expect(requests[1]?.currentTripIntent.destination).toEqual(hardLocation("Signal Hill"));
     expect(requests[1]?.history).toEqual([
       { role: "user", content: "Take me to Signal Hill" },
-      { role: "assistant", content: "Where would you like to start?" },
+      { role: "assistant", content: "I need your current location to start from where you are." },
     ]);
     expect(second.tripIntent.waypoints.map(({ location }) => location.text)).toEqual([
       "The Rooms",
@@ -144,11 +146,7 @@ describe("AI conversation service", () => {
     await expect(service.chat("session-a", "user-a", "Plan a trip", null)).rejects.toThrow(
       "provider unavailable",
     );
-    expect(store.get("session-a")).toEqual({
-      history: [],
-      proposal: null,
-      tripIntent: expect.objectContaining({ origin: null, destination: null }),
-    });
+    expect(store.get("session-a")).toEqual(createEmptyConversationState());
   });
 
   it("rejects invalid model output at the schema boundary", () => {

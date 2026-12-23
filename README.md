@@ -1,6 +1,6 @@
 # GoSmart
 
-GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the application database schema, cookie-backed authentication, an interactive map, one-shot GPS positioning, place search, route calculation, live navigation, and saved-trip history. AI orchestration is intentionally not implemented yet.
+GoSmart is an agentic AI-powered navigation web application. This repository currently contains a React frontend, an Express API, shared TypeScript contracts, local PostgreSQL infrastructure, the application database schema, cookie-backed authentication, an interactive map, one-shot GPS positioning, place search, route calculation, live navigation, saved-trip history, and a conversational AI planner that produces confirmable trip proposals.
 
 ## Prerequisites
 
@@ -30,11 +30,11 @@ Set the separate `GEOAPIFY_API_KEY` for backend autocomplete and geocoding. It i
 
 After signing in, `/dashboard` displays an interactive map centered on St. John's, Newfoundland. Mouse, touch, keyboard, zoom, compass, fullscreen, and scale controls are provided by MapLibre. OSM Bright shows parks and land use at the city view, detailed building footprints at closer zooms, and progressively more businesses, universities, services, and other points of interest from zooms 14 through 16. Geoapify and its data-provider attribution remain visible in the map corner.
 
-On desktop, the dashboard uses a Google Maps-inspired split layout: the map occupies roughly 70% of the available width and a separately scrollable planning panel occupies the remaining 30%. The panel keeps Directions and the future AI Chat surface in mounted tabs so selected locations, waypoints, route results, and partially entered search text survive tab changes. On smaller screens, the map is stacked above the panel. **History** opens saved trips in the planning panel. Settings is currently a navigation placeholder; the profile menu displays the authenticated identity and sign-out action. AI Chat is intentionally disabled until the AI orchestration module is implemented.
+On desktop, the dashboard uses a Google Maps-inspired split layout: the map occupies roughly 70% of the available width and a separately scrollable planning panel occupies the remaining 30%. The panel keeps Directions and AI Chat in mounted tabs so selected locations, waypoints, route results, and partially entered search text survive tab changes. On smaller screens, the map is stacked above the panel. **History** opens saved trips in the planning panel. Settings is currently a navigation placeholder; the profile menu displays the authenticated identity and sign-out action.
 
 ### Location and manual origin
 
-Select **My location** to ask the browser for a single current position. When permission is granted, GoSmart centres the map on a blue location marker and draws the reported accuracy radius. The request times out after 10 seconds and does not start continuous tracking. GPS coordinates stay in the current browser page only: they are not sent to the API, written to web storage, or persisted in PostgreSQL.
+Select **My location** to ask the browser for a single current position. When permission is granted, GoSmart centres the map on a blue location marker and draws the reported accuracy radius. The request times out after 10 seconds and does not start continuous tracking. Directions keeps GPS coordinates in the current browser page. AI Chat may send those coordinates, or a newly requested browser position, to the authenticated API when a trip needs a starting point. Coordinates are not written to web storage or PostgreSQL unless the user later confirms a proposal.
 
 If location permission is denied, unavailable, or times out, select **Choose origin**, then click the map. Manual selection uses a blue origin marker without an accuracy circle. Select **Cancel** to leave selection mode. Browser geolocation requires HTTPS in deployed environments; `localhost` is treated as a secure development context.
 
@@ -111,6 +111,20 @@ npm exec -w @gosmart/api -- prisma migrate deploy
 ```
 
 Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`. Unexpected failures return a generic JSON error without stack traces or database details.
+
+### AI Chat navigation
+
+AI Chat accepts natural-language trip requests. OpenAI extracts structured intent; TypeScript resolves locations, stores verified candidates, calculates routes, and builds a proposal. When a request omits an origin, the chat asks the browser for the same one-shot location used by **My location**, then resumes planning with those coordinates. Ambiguous places are stored with stable candidate identifiers so a later name, address, number, or delegated choice can be applied without searching again.
+
+A successful plan appears on the existing map with provider distance and duration. The trip is saved only after **Confirm trip**. Rejecting a proposal or an AI failure leaves manual Directions available.
+
+Chat requests use:
+
+```text
+POST /api/ai/chat
+POST /api/ai/proposals/:proposalId/confirm
+POST /api/ai/proposals/:proposalId/reject
+```
 
 To verify the map manually:
 

@@ -68,6 +68,36 @@ describe("GeoapifyProvider", () => {
     expect(JSON.stringify(results)).not.toContain("server-secret");
   });
 
+  it("searches nearby categories through the Geoapify Places API", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        features: [
+          {
+            properties: {
+              place_id: "cafe-1",
+              formatted: "Corner Cafe, Example City",
+              lat: 45.5,
+              lon: -73.57,
+              name: "Corner Cafe",
+              city: "Example City",
+              result_type: "amenity",
+            },
+          },
+        ],
+      }),
+    );
+    const provider = new GeoapifyProvider(() => "server-secret", fetchMock, 100);
+    const results = await provider.searchNearbyPlaces("coffee shop", {
+      limit: 5,
+      proximity: { latitude: 45.5, longitude: -73.57 },
+    });
+    expect(results[0]?.id).toBe("cafe-1");
+    const url = fetchMock.mock.calls[0]?.[0] as URL;
+    expect(url.pathname).toBe("/v2/places");
+    expect(url.searchParams.get("categories")).toBe("catering.cafe");
+    expect(url.searchParams.get("apiKey")).toBe("server-secret");
+  });
+
   it("supports forward and reverse geocoding with empty reverse results", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

@@ -34,6 +34,15 @@ beforeEach(() => {
     explanation: "No proposal generated in this test.",
     plan: [], traces: [],
     usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    locationRequest: null,
+    locations: [],
+    pendingClarification: null,
+    currentLocation: null,
+    currentLocationStatus: "unknown",
+    currentLocationCapturedAt: null,
+    toolCache: [],
+    lastClarificationKey: null,
+    assumptions: [],
   });
   vi.spyOn(aiService, "extractIntent").mockResolvedValue(
     modelResult(extractedIntent({
@@ -69,7 +78,7 @@ describe("AI chat API integration", () => {
     expect(aiService.extractIntent).not.toHaveBeenCalled();
   });
 
-  it("returns structured intent and a clarification for missing information", async () => {
+  it("returns structured intent and requests current location when origin is missing", async () => {
     vi.mocked(aiService.extractIntent).mockResolvedValue(
       modelResult(extractedIntent({
         destinationChange: {
@@ -78,6 +87,28 @@ describe("AI chat API integration", () => {
         },
       })),
     );
+    vi.mocked(agentOrchestrator.run).mockResolvedValue({
+      proposal: null,
+      clarificationQuestion: null,
+      explanation: "I need your current location to start from where you are.",
+      plan: [], traces: [],
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      locationRequest: { purpose: "origin" },
+      locations: [],
+      pendingClarification: {
+        kind: "current_location",
+        field: "origin",
+        question: "I need your current location to start from where you are.",
+        askedCount: 1,
+        key: "current_location:origin",
+      },
+      currentLocation: null,
+      currentLocationStatus: "requested",
+      currentLocationCapturedAt: null,
+      toolCache: [],
+      lastClarificationKey: "current_location:origin",
+      assumptions: [],
+    });
     const agent = await authenticatedAgent();
     const response = await agent
       .post("/api/ai/chat")
@@ -94,9 +125,9 @@ describe("AI chat API integration", () => {
     );
     expect(response.body).toEqual(
       expect.objectContaining({
-        message: "Where would you like to start?",
+        message: "I need your current location to start from where you are.",
         intent: "plan_trip",
-        clarificationQuestion: "Where would you like to start?",
+        locationRequest: { purpose: "origin" },
         tripIntent: expect.objectContaining({
           destination: hardLocation("Signal Hill"),
         }),

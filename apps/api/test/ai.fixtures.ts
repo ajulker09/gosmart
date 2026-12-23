@@ -15,6 +15,10 @@ export function extractedIntent(
     missingOrAmbiguous: [],
     clarificationQuestion: null,
     assistantMessage: "I've updated the trip details.",
+    originUsesCurrentLocation: false,
+    answersPendingClarification: false,
+    candidateSelection: null,
+    placeSearch: null,
     ...overrides,
   };
 }

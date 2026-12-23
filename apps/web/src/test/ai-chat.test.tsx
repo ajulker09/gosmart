@@ -36,7 +36,7 @@ describe("AI chat", () => {
     );
 
     resolveRequest?.(
-      new Response(JSON.stringify({ message: "I hear you. Let's get started.", intent: "plan_trip", tripIntent: {}, clarificationQuestion: null, proposal: null }), {
+      new Response(JSON.stringify({ message: "I hear you. Let's get started.", intent: "plan_trip", tripIntent: {}, clarificationQuestion: null, proposal: null, locationRequest: null }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),
@@ -67,6 +67,98 @@ describe("AI chat", () => {
     expect(screen.getByRole("textbox", { name: "Message GoSmart" })).toBeEnabled();
   });
 
+  it("requests browser location and resumes planning with the granted coordinates", async () => {
+    const getCurrentPosition = vi.fn<Geolocation["getCurrentPosition"]>((success) => {
+      success({
+        coords: {
+          accuracy: 12,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          latitude: 45.5017,
+          longitude: -73.5673,
+          speed: null,
+          toJSON: () => ({}),
+        },
+        timestamp: Date.now(),
+        toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(window.navigator, "geolocation", {
+      configurable: true,
+      value: { clearWatch: vi.fn(), getCurrentPosition, watchPosition: vi.fn() },
+    });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        message: "I need your current location to start from where you are.",
+        intent: "plan_trip",
+        tripIntent: {},
+        clarificationQuestion: null,
+        proposal: null,
+        locationRequest: { purpose: "origin" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        message: "Here's a route from Current location to the museum.",
+        intent: "plan_trip",
+        tripIntent: {},
+        clarificationQuestion: null,
+        proposal: null,
+        locationRequest: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<AiChatPanel />);
+    await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), "Take me to the museum");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("Here's a route from Current location to the museum.")).toBeVisible();
+    expect(getCurrentPosition).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/ai/chat", expect.objectContaining({
+      body: expect.stringContaining("\"continuePlanning\":true"),
+    }));
+  });
+
+  it("resumes planning after location permission is denied", async () => {
+    const getCurrentPosition = vi.fn<Geolocation["getCurrentPosition"]>((_success, error) => {
+      error?.({
+        code: 1,
+        message: "denied",
+        PERMISSION_DENIED: 1,
+        POSITION_UNAVAILABLE: 2,
+        TIMEOUT: 3,
+      });
+    });
+    Object.defineProperty(window.navigator, "geolocation", {
+      configurable: true,
+      value: { clearWatch: vi.fn(), getCurrentPosition, watchPosition: vi.fn() },
+    });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        message: "I need your current location to start from where you are.",
+        intent: "plan_trip",
+        tripIntent: {},
+        clarificationQuestion: null,
+        proposal: null,
+        locationRequest: { purpose: "origin" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        message: "I couldn't access your current location. Where should I start?",
+        intent: "plan_trip",
+        tripIntent: {},
+        clarificationQuestion: "I couldn't access your current location. Where should I start?",
+        proposal: null,
+        locationRequest: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<AiChatPanel />);
+    await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), "Take me to the museum");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("I couldn't access your current location. Where should I start?")).toBeVisible();
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/ai/chat", expect.objectContaining({
+      body: expect.stringContaining("\"locationStatus\":\"denied\""),
+    }));
+  });
+
   it("shows a proposal and persists it only after explicit confirmation", async () => {
     const proposal = {
       proposalId: "10000000-0000-4000-8000-000000000001", revision: 1,
@@ -79,7 +171,7 @@ describe("AI chat", () => {
     };
     const trip = { tripId: "trip-1", status: "PLANNED", totalDistanceMeters: 1000, estimatedDurationSeconds: 300, createdAt: "now", updatedAt: "now", completedAt: null, stops: [] };
     const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ message: "Review this proposal.", intent: "plan_trip", tripIntent: {}, clarificationQuestion: null, proposal }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: "Review this proposal.", intent: "plan_trip", tripIntent: {}, clarificationQuestion: null, proposal, locationRequest: null }), { status: 200, headers: { "Content-Type": "application/json" } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ trip, proposalId: proposal.proposalId, revision: 1 }), { status: 201, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     const confirmed = vi.fn(); const user = userEvent.setup();

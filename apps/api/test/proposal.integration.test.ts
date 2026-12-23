@@ -3,8 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { TripProposal } from "@gosmart/shared";
 import { app } from "../src/app.js";
 import { getPrismaClient } from "../src/database.js";
-import { conversationStore } from "../src/ai/conversation.store.js";
-import { createEmptyTripIntent } from "../src/ai/ai.schemas.js";
+import { conversationStore, createEmptyConversationState } from "../src/ai/conversation.store.js";
 
 const origin = { id: "origin", label: "Origin", latitude: 47.5, longitude: -52.7, resultType: "verified", estimatedStopDurationSeconds: 0 };
 const destination = { id: "destination", label: "Destination", latitude: 47.6, longitude: -52.8, resultType: "verified", estimatedStopDurationSeconds: 0 };
@@ -21,7 +20,7 @@ async function authenticated(label: string) {
   const user = await getPrismaClient().user.findUniqueOrThrow({ where: { email }, include: { session: true } });
   return { agent, sessionId: user.session!.sessionId };
 }
-function seed(sessionId: string, value: TripProposal) { conversationStore.set(sessionId, { history: [], tripIntent: createEmptyTripIntent(), proposal: value }); }
+function seed(sessionId: string, value: TripProposal) { conversationStore.set(sessionId, { ...createEmptyConversationState(), proposal: value }); }
 
 describe("AI proposal confirmation", () => {
   it("persists only explicit confirmation and makes duplicates idempotent", async () => {
