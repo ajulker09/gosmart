@@ -182,4 +182,26 @@ describe("AI chat", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, `/api/ai/proposals/${proposal.proposalId}/confirm`, expect.objectContaining({ body: JSON.stringify({ revision: 1 }) }));
     expect(confirmed).toHaveBeenCalledWith(expect.objectContaining({ tripId: "trip-1" }));
   });
+
+  it("does not offer ordinary confirmation for an infeasible constrained proposal", async () => {
+    const proposal = {
+      proposalId: "10000000-0000-4000-8000-000000000001", revision: 1,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      origin: { id: "a", label: "Home", latitude: 47, longitude: -52, resultType: "verified", estimatedStopDurationSeconds: 0 },
+      destination: { id: "b", label: "Airport", latitude: 48, longitude: -53, resultType: "verified", estimatedStopDurationSeconds: 0 },
+      waypoints: [], route: { geometry: { type: "MultiLineString", coordinates: [[[-52, 47], [-53, 48]]] }, distanceMeters: 1000, durationSeconds: 300, legs: [] },
+      totalDistanceMeters: 1000, estimatedDrivingDurationSeconds: 300,
+      estimatedStopDurationSeconds: 0, assumptions: [], unresolvedConstraints: [], explanation: "Deadline missed",
+      feasibility: "infeasible", canConfirm: false,
+      conflicts: [{ constraintId: "d", constraintType: "arrival_deadline", explanation: "Estimated arrival is after the deadline.", alternatives: [] }],
+      constraintEvaluations: [{ constraintId: "d", constraintType: "arrival_deadline", strength: "hard", requiredValue: "10:00 AM", actualValue: "10:15 AM", status: "violated", evidence: [], explanation: "Estimated arrival is after the deadline." }],
+    };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ message: "The deadline cannot be met.", intent: "plan_trip", tripIntent: {}, clarificationQuestion: null, proposal, locationRequest: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const user = userEvent.setup();
+    render(<AiChatPanel />);
+    await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), "Arrive by 10");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("Estimated arrival is after the deadline.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm trip" })).toBeNull();
+  });
 });

@@ -2,6 +2,23 @@ import { useEffect, useState } from "react";
 import type { SavedTrip } from "@gosmart/shared";
 import { deleteTrip, listTrips } from "../../api/trips";
 
+function formatHistoryDeadline(trip: SavedTrip): string {
+  const timeZone = trip.constraints && typeof trip.constraints === "object" && trip.constraints !== null && "timezone" in trip.constraints
+    && typeof (trip.constraints as { timezone?: unknown }).timezone === "string"
+    ? (trip.constraints as { timezone: string }).timezone
+    : undefined;
+  const date = new Date(trip.arrivalDeadline ?? "");
+  try {
+    return new Intl.DateTimeFormat([], {
+      ...(timeZone ? { timeZone } : {}),
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
 export function HistoryPanel({ onClose, onDelete, onReopen }: { onClose: () => void; onDelete: (tripId: string) => void; onReopen: (trip: SavedTrip) => void }) {
   const [trips, setTrips] = useState<SavedTrip[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -51,6 +68,7 @@ export function HistoryPanel({ onClose, onDelete, onReopen }: { onClose: () => v
                 <span className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-600">{trip.status.replace("_", " ")}</span>
               </div>
               <p className="mt-2 text-sm text-slate-600">{(trip.totalDistanceMeters / 1_000).toFixed(1)} km · {Math.max(1, Math.round(trip.estimatedDurationSeconds / 60))} min</p>
+              {trip.arrivalDeadline ? <p className="mt-1 text-xs text-slate-500">Arrival deadline {formatHistoryDeadline(trip)}</p> : null}
               {trip.stops.length > 2 ? (
                 <ol className="mt-2 list-inside list-decimal text-xs text-slate-500">
                   {trip.stops.slice(1, -1).map((stop) => (

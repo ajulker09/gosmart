@@ -6,6 +6,8 @@ import {
   type TripPreference,
 } from "./ai.schemas.js";
 import type { ResolvedLocation } from "./location-resolution.js";
+import { applyConstraintChanges, normalizeTripConstraints } from "./constraint-normalize.js";
+import { getClock } from "./clock.js";
 
 export interface TripIntentUpdate {
   tripIntent: StructuredTripIntent;
@@ -168,6 +170,18 @@ export function applyIntentExtraction(
       if (index >= 0) updated.waypoints.splice(index, 1, change.waypoint);
       continue;
     }
+    const existingIndex = findWaypointIndex(
+      updated,
+      change.waypoint.location.text,
+      null,
+      locations,
+    );
+    if (existingIndex >= 0) {
+      if (change.waypoint.stopDurationMinutes !== null) {
+        updated.waypoints[existingIndex]!.stopDurationMinutes = change.waypoint.stopDurationMinutes;
+      }
+      continue;
+    }
     const insertionIndex = change.position === null
       ? updated.waypoints.length
       : Math.min(change.position - 1, updated.waypoints.length);
@@ -215,20 +229,40 @@ export function applyIntentExtraction(
       if (change.operation === "clear" || change.operation === "remove") {
         updated.arrivalDeadline = null;
       } else if (preference) {
-        updated.arrivalDeadline = preference;
+        updated.arrivalDeadline = keepHard(updated.arrivalDeadline, preference);
       }
     } else if (change.category === "budget") {
       if (change.operation === "clear" || change.operation === "remove") {
         updated.budget = null;
       } else if (preference) {
-        updated.budget = preference;
+        updated.budget = keepHard(updated.budget, preference);
       }
     } else if (change.category === "maximum_detour") {
       if (change.operation === "clear" || change.operation === "remove") {
         updated.maximumDetour = null;
       } else if (preference) {
-        updated.maximumDetour = preference;
+        if (updated.maximumDetour?.strength === "hard" && preference.strength === "soft") {
+          updated.maximumDetour = { ...preference, strength: "hard" };
+        } else {
+          updated.maximumDetour = preference;
+        }
       }
+    } else if (change.category === "departure_time") {
+      if (change.operation === "clear" || change.operation === "remove") {
+        updated.departureTime = null;
+      } else if (preference) {
+        updated.departureTime = keepHard(updated.departureTime, preference);
+      }
+    } else if (change.category === "maximum_duration") {
+      if (change.operation === "clear" || change.operation === "remove") {
+        updated.maximumDuration = null;
+      } else if (preference) {
+        updated.maximumDuration = keepHard(updated.maximumDuration, preference);
+      }
+    } else if (change.category === "fuel") {
+      updated.fuelRequirements = applyListPreference(updated.fuelRequirements, change);
+    } else if (change.category === "opening_hours") {
+      updated.openingHoursRequirements = applyListPreference(updated.openingHoursRequirements, change);
     } else if (change.category === "accessibility") {
       updated.accessibilityRequirements = applyListPreference(
         updated.accessibilityRequirements,
@@ -241,13 +275,30 @@ export function applyIntentExtraction(
     }
   }
 
-  updated.missingOrAmbiguous = mergeRequiredIssues(
-    updated,
+  if (extraction.allowReorderChange !== null) {
+    updated.allowReorder = extraction.allowReorderChange;
+  }
+  updated.constraints = applyConstraintChanges(updated.constraints, extraction.constraintChanges);
+  if (updated.waypoints.length <= 1) {
+    updated.constraints = updated.constraints.filter((constraint) => constraint.type !== "required_stop_order");
+  }
+  const timezone = "UTC";
+  const normalized = normalizeTripConstraints(updated, getClock().now(), timezone);
+
+  normalized.missingOrAmbiguous = mergeRequiredIssues(
+    normalized,
     extraction.missingOrAmbiguous,
   );
   return {
-    tripIntent: updated,
+    tripIntent: normalized,
     clarificationQuestion:
-      extraction.clarificationQuestion ?? fallbackClarification(updated.missingOrAmbiguous),
+      extraction.clarificationQuestion ?? fallbackClarification(normalized.missingOrAmbiguous),
   };
+}
+
+function keepHard(current: TripPreference | null, next: TripPreference): TripPreference {
+  if (current?.strength === "hard" && next.strength === "soft") {
+    return { ...next, strength: "hard" };
+  }
+  return next;
 }

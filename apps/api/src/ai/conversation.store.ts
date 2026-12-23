@@ -51,7 +51,7 @@ interface StoredConversation extends ConversationState {
 
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_SESSIONS = 500;
-const MAX_TOOL_CACHE = 30;
+const MAX_TOOL_CACHE = 50;
 const SESSION_IDLE_TTL_MS = 30 * 60 * 1_000;
 
 export function createEmptyConversationState(): ConversationState {

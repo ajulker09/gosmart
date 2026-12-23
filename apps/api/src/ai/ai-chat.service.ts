@@ -235,8 +235,15 @@ export class AiChatService {
         clarificationQuestion = orchestration.clarificationQuestion;
         locations = orchestration.locations;
         responseMessage = orchestration.proposal
-          ? `${orchestration.explanation} Confirm or reject it when you're ready.`
+          ? orchestration.proposal.feasibility === "infeasible"
+            ? `${orchestration.explanation} ${(orchestration.proposal.conflicts ?? []).flatMap((conflict) => conflict.alternatives).slice(0, 2).join(" ")}`.trim()
+            : orchestration.proposal.requiresUnknownAcknowledgement
+              ? `${orchestration.explanation} Some required constraints could not be verified. Acknowledge that before confirming, or change the trip.`
+              : `${orchestration.explanation} Confirm or reject it when you're ready.`
           : orchestration.explanation;
+        if (orchestration.proposal?.feasibility === "infeasible") {
+          clarificationQuestion = orchestration.explanation;
+        }
         if (orchestration.assumptions.length > 0 && orchestration.proposal) {
           responseMessage = `${orchestration.assumptions.join(" ")} ${responseMessage}`;
         }

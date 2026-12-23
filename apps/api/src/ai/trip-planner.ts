@@ -81,8 +81,8 @@ export interface PlannerResult {
   assumptions: string[];
 }
 
-export const MAX_TOOL_CALLS = 12;
-export const PLANNING_DEADLINE_MS = 40_000;
+export const MAX_TOOL_CALLS = 20;
+export const PLANNING_DEADLINE_MS = 50_000;
 const STALE_LOCATION_MS = 5 * 60_000;
 export const MAX_ALONG_ROUTE_EVALUATIONS = 3;
 
@@ -124,10 +124,17 @@ export function inferPlaceSearch(intent: StructuredTripIntent): PlaceSearch | nu
 }
 
 function unresolvedConstraints(intent: StructuredTripIntent): string[] {
+  if (intent.constraints.length > 0) {
+    return intent.constraints.map((constraint) => `${constraint.strength}: ${constraint.wording}`);
+  }
   return [
     intent.arrivalDeadline,
     intent.budget,
     intent.maximumDetour,
+    intent.departureTime,
+    intent.maximumDuration,
+    ...intent.fuelRequirements,
+    ...intent.openingHoursRequirements,
     ...intent.accessibilityRequirements,
     ...intent.routePreferences,
     ...intent.otherPreferences,
@@ -349,6 +356,9 @@ export async function labelCurrentLocation(location: LocationResult): Promise<Lo
       ...(reverse.city ? { city: reverse.city } : {}),
       ...(reverse.state ? { state: reverse.state } : {}),
       ...(reverse.country ? { country: reverse.country } : {}),
+      ...(reverse.timezone ? { timezone: reverse.timezone } : {}),
+      ...(reverse.openingHours ? { openingHours: reverse.openingHours } : {}),
+      ...(reverse.wheelchair ? { wheelchair: reverse.wheelchair } : {}),
     };
   } catch {
     return { ...location, label: location.label || "Current location", resultType: "gps" };
@@ -369,6 +379,9 @@ export function gpsLocation(location: LocationResult): LocationResult {
     ...(location.city ? { city: location.city } : {}),
     ...(location.state ? { state: location.state } : {}),
     ...(location.country ? { country: location.country } : {}),
+    ...(location.timezone ? { timezone: location.timezone } : {}),
+    ...(location.openingHours ? { openingHours: location.openingHours } : {}),
+    ...(location.wheelchair ? { wheelchair: location.wheelchair } : {}),
   };
 }
 

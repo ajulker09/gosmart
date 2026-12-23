@@ -278,9 +278,15 @@ describe("deterministic trip planner", () => {
 
   it("stops after the bounded tool-call limit instead of looping", async () => {
     mockTools({});
+    const attempts = new Map<string, number>();
     vi.mocked(toolRegistry.execute).mockImplementation(async (name, raw) => {
       if (name === "geocode_place") {
         const query = String((raw as { query: string }).query);
+        const count = (attempts.get(query) ?? 0) + 1;
+        attempts.set(query, count);
+        if (count === 1) {
+          return { success: false, error: { code: "timeout", message: "Tool execution timed out", retryable: true } };
+        }
         return {
           success: true,
           data: { candidates: [place(`id-${query}`, query, 43.65, -79.38, query)] },
@@ -309,7 +315,7 @@ describe("deterministic trip planner", () => {
       currentLocationCapturedAt: null,
       locationStatus: null,
     })).rejects.toThrow();
-    expect(vi.mocked(toolRegistry.execute).mock.calls.length).toBeLessThanOrEqual(12);
+    expect(vi.mocked(toolRegistry.execute).mock.calls.length).toBeLessThanOrEqual(20);
   });
 
   it("retries a timed-out route and treats provider labels as untrusted data", async () => {

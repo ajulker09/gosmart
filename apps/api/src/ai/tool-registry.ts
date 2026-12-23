@@ -11,6 +11,7 @@ const locationSchema = z.object({
   resultType: z.string(), name: z.string().optional(), addressLine1: z.string().optional(),
   addressLine2: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
   country: z.string().optional(), postcode: z.string().optional(),
+  openingHours: z.string().optional(), wheelchair: z.string().optional(), timezone: z.string().optional(),
 });
 const routeSchema = z.object({
   geometry: z.object({ type: z.literal("MultiLineString"), coordinates: z.array(z.array(z.array(z.number()))) }),

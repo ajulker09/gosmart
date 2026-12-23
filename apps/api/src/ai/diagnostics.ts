@@ -14,9 +14,8 @@ export function logDiagnostic(
   details: Record<string, unknown>,
 ): void {
   if (!shouldLogDiagnostics()) return;
-  console.info(
-    `[AI chat] ${event}\n${JSON.stringify({ correlationId, ...details }, null, 2)}`,
-  );
+  const payload = redactSecrets(JSON.stringify({ correlationId, ...details }, null, 2));
+  console.info(`[AI chat] ${event}\n${payload}`);
 }
 
 export function redactSecrets(value: string): string {

@@ -26,6 +26,8 @@ type TripWithStops = Awaited<ReturnType<PrismaClient["trip"]["findFirstOrThrow"]
     estimatedDurationSeconds: number;
     status: "PENDING" | "VISITED" | "SKIPPED";
   }>;
+  arrivalDeadline: Date | null;
+  constraints: unknown;
 };
 
 function serialize(trip: TripWithStops): SavedTrip {
@@ -37,6 +39,8 @@ function serialize(trip: TripWithStops): SavedTrip {
     createdAt: trip.createdAt.toISOString(),
     updatedAt: trip.updatedAt.toISOString(),
     completedAt: trip.completedAt?.toISOString() ?? null,
+    arrivalDeadline: trip.arrivalDeadline?.toISOString() ?? null,
+    constraints: trip.constraints ?? null,
     stops: trip.stops.map((stop) => ({
       stopId: stop.stopId,
       position: stop.position,
@@ -74,6 +78,8 @@ export class TripsService {
           confirmationKey: request.confirmationKey,
           totalDistanceMeters: request.totalDistanceMeters,
           estimatedDurationSeconds: request.estimatedDurationSeconds,
+          arrivalDeadline: request.arrivalDeadline ? new Date(request.arrivalDeadline) : null,
+          ...(request.constraints === undefined ? {} : { constraints: request.constraints as object }),
           stops: {
             create: request.stops.map((stop, position) => ({
               position,

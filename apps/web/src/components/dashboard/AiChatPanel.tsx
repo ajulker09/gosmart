@@ -9,6 +9,19 @@ interface ChatMessage {
   text: string;
 }
 
+function formatProposalClock(iso: string, timeZone?: string | null): string {
+  const date = new Date(iso);
+  try {
+    return new Intl.DateTimeFormat([], {
+      ...(timeZone ? { timeZone } : {}),
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+}
+
 function toChatLocation(
   location: LocationResult,
   extras: { capturedAt?: string; accuracyMeters?: number } = {},
@@ -114,10 +127,11 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     }
   }
 
-  async function handleConfirm() {
+  async function handleConfirm(acknowledgeUnknownConstraints = false) {
     if (!proposal) return;
+    if (proposal.feasibility === "infeasible" || (proposal.canConfirm === false && !acknowledgeUnknownConstraints)) return;
     setProposalStatus("working"); setError(null);
-    try { const trip = await confirmProposal(proposal); onTripConfirmed(trip); setProposal(null); }
+    try { const trip = await confirmProposal(proposal, acknowledgeUnknownConstraints); onTripConfirmed(trip); setProposal(null); }
     catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Trip confirmation failed."); }
     finally { setProposalStatus("idle"); }
   }
@@ -182,8 +196,42 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
               </p>
             ) : null}
             <p className="mt-1 text-xs text-slate-600">{Math.round(proposal.totalDistanceMeters / 100) / 10} km · {Math.round(proposal.estimatedDrivingDurationSeconds / 60)} min driving</p>
+            {proposal.estimatedTripDurationSeconds !== undefined ? (
+              <p className="mt-1 text-xs text-slate-600">
+                {Math.round(proposal.estimatedTripDurationSeconds / 60)} min total trip
+                {proposal.estimatedArrivalAt ? ` · estimated arrival ${formatProposalClock(proposal.estimatedArrivalAt, proposal.timezone)}${proposal.timezone ? ` ${proposal.timezone}` : ""}` : ""}
+              </p>
+            ) : null}
+            {proposal.stopDurations && proposal.stopDurations.length > 0 ? (
+              <p className="mt-1 text-xs text-slate-600">
+                Stops: {proposal.stopDurations.map((stop) => `${stop.name} ${Math.round(stop.durationSeconds / 60)} min${stop.isEstimate ? " estimate" : ""}`).join(" · ")}
+              </p>
+            ) : null}
+            {proposal.detourDistanceMeters != null || proposal.detourDurationSeconds != null ? (
+              <p className="mt-1 text-xs text-slate-600">
+                Detour: {proposal.detourDistanceMeters != null ? `${Math.round(proposal.detourDistanceMeters / 100) / 10} km` : "—"}
+                {proposal.detourDurationSeconds != null ? ` · ${Math.round(proposal.detourDurationSeconds / 60)} min extra driving` : ""}
+              </p>
+            ) : null}
+            {proposal.constraintEvaluations && proposal.constraintEvaluations.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                {proposal.constraintEvaluations.map((item) => (
+                  <li key={item.constraintId}>{item.strength}: {item.explanation} ({item.status.replace("_", " ")})</li>
+                ))}
+              </ul>
+            ) : null}
+            {proposal.conflicts && proposal.conflicts.length > 0 ? (
+              <p className="mt-2 text-xs text-red-700">{proposal.conflicts[0]?.explanation}</p>
+            ) : null}
+            {proposal.assumptions.length > 0 && (proposal.constraintEvaluations?.length ?? 0) > 0 ? (
+              <p className="mt-1 text-xs text-slate-500">{proposal.assumptions.join(" ")}</p>
+            ) : null}
             <div className="mt-3 flex gap-2">
-              <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
+              {proposal.feasibility === "infeasible" ? null : proposal.requiresUnknownAcknowledgement ? (
+                <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm(true)} className="rounded-md bg-amber-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Acknowledge unverified constraints and confirm</button>
+              ) : (
+                <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
+              )}
               <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleReject()} className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 disabled:text-slate-400">Reject</button>
             </div>
           </section>

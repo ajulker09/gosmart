@@ -13,6 +13,8 @@ export function extractedIntent(
     waypointChanges: [],
     stopDurationChanges: [],
     preferenceChanges: [],
+    constraintChanges: [],
+    allowReorderChange: null,
     missingOrAmbiguous: [],
     clarificationQuestion: null,
     assistantMessage: "I've updated the trip details.",

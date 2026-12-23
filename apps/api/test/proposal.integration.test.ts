@@ -40,6 +40,33 @@ describe("AI proposal confirmation", () => {
     expect(await getPrismaClient().trip.count()).toBe(0);
   });
 
+  it("blocks confirmation of an infeasible proposal and persists evaluated constraints for a feasible trip", async () => {
+    const { agent, sessionId } = await authenticated("constraints");
+    seed(sessionId, { ...proposal(), feasibility: "infeasible", canConfirm: false, conflicts: [{ constraintId: "d", constraintType: "arrival_deadline", explanation: "Too late", alternatives: [] }] });
+    await agent.post(`/api/ai/proposals/${proposal().proposalId}/confirm`).set("Origin", "http://localhost:5173").send({ revision: 1 }).expect(409);
+
+    seed(sessionId, {
+      ...proposal(),
+      feasibility: "feasible",
+      canConfirm: true,
+      estimatedTripDurationSeconds: 300,
+      arrivalDeadlineAt: "2026-06-15T14:00:00.000Z",
+      constraintEvaluations: [{
+        constraintId: "arrival_deadline:trip:0",
+        constraintType: "arrival_deadline",
+        strength: "hard",
+        requiredValue: "10:00 AM",
+        actualValue: "8:05 AM",
+        status: "satisfied",
+        evidence: ["arrival"],
+        explanation: "Estimated arrival meets the deadline.",
+      }],
+    });
+    const saved = await agent.post(`/api/ai/proposals/${proposal().proposalId}/confirm`).set("Origin", "http://localhost:5173").send({ revision: 1 }).expect(201);
+    expect(saved.body.trip.arrivalDeadline).toBe("2026-06-15T14:00:00.000Z");
+    expect(saved.body.trip.constraints).toEqual(expect.objectContaining({ feasibility: "feasible" }));
+  });
+
   it("isolates proposals between user sessions", async () => {
     const first = await authenticated("owner"); const second = await authenticated("other"); seed(first.sessionId, proposal());
     await second.agent.post(`/api/ai/proposals/${proposal().proposalId}/confirm`).set("Origin", "http://localhost:5173").send({ revision: 1 }).expect(404);

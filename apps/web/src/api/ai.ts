@@ -1,7 +1,7 @@
 import type { AiChatResponse, LocationResult, ProposalConfirmationResponse, SavedTrip, TripProposal } from "@gosmart/shared";
 import { ApiError } from "./auth";
 
-const CHAT_TIMEOUT_MS = 45_000;
+const CHAT_TIMEOUT_MS = 75_000;
 export type ChatLocationStatus = "granted" | "denied" | "unavailable" | "timeout" | "stale";
 
 export interface ChatLocationPayload extends LocationResult {
@@ -54,8 +54,8 @@ export async function sendChatMessage(
     locationRequest: parseLocationRequest(body.locationRequest),
   };
 }
-export async function confirmProposal(proposal: TripProposal): Promise<SavedTrip> {
-  const response = await fetch(`/api/ai/proposals/${encodeURIComponent(proposal.proposalId)}/confirm`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: proposal.revision }) });
+export async function confirmProposal(proposal: TripProposal, acknowledgeUnknownConstraints = false): Promise<SavedTrip> {
+  const response = await fetch(`/api/ai/proposals/${encodeURIComponent(proposal.proposalId)}/confirm`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: proposal.revision, ...(acknowledgeUnknownConstraints ? { acknowledgeUnknownConstraints: true } : {}) }) });
   if (!response.ok) throw await safeError(response);
   const body = await response.json() as ProposalConfirmationResponse;
   if (!body.trip || typeof body.trip.tripId !== "string") throw new Error("Invalid confirmation response");

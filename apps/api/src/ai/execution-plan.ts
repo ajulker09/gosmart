@@ -6,13 +6,15 @@ export const planToolSchema = z.enum([
   "search_nearby_places",
   "compute_route",
   "estimate_stop_duration",
+  "evaluate_constraints",
+  "compare_alternatives",
 ]);
 
 export const executionPlanStepSchema = z.object({
   id: z.string().min(1).max(40),
   tool: planToolSchema,
   purpose: z.string().min(1).max(240),
-  dependsOn: z.array(z.string().min(1).max(40)).max(8),
+  dependsOn: z.array(z.string().min(1).max(40)).max(12),
   arguments: z.object({
     query: z.string().min(1).max(300).nullable(),
     field: z.enum(["origin", "destination", "waypoint"]).nullable(),
@@ -28,7 +30,7 @@ export const executionPlanStepSchema = z.object({
 });
 
 export const executionPlanSchema = z.object({
-  objective: z.enum(["propose_route", "search_nearby", "search_along_route", "resolve_locations"]),
+  objective: z.enum(["propose_route", "search_nearby", "search_along_route", "resolve_locations", "resolve_conflict"]),
   rationale: z.string().min(1).max(500),
   clarificationRequired: z.boolean(),
   selectionAuthority: z.enum([
@@ -38,7 +40,7 @@ export const executionPlanSchema = z.object({
     "proceed_criteria",
     "proceed_along_route",
   ]),
-  steps: z.array(executionPlanStepSchema).min(1).max(8),
+  steps: z.array(executionPlanStepSchema).min(1).max(12),
 });
 
 export type PlanTool = z.infer<typeof planToolSchema>;
@@ -57,6 +59,13 @@ export interface ValidatedExecutionPlan {
 
 const ALLOWED_TOOLS = new Set<string>(planToolSchema.options);
 
+export interface PlanLocationHint {
+  field: string;
+  query?: string;
+  selected?: { name?: string | null; label?: string; addressLine1?: string | null } | null;
+  candidates?: Array<{ location?: { name?: string | null; label?: string; addressLine1?: string | null } }>;
+}
+
 function tripQueries(intent: StructuredTripIntent): string[] {
   return [
     intent.origin?.text,
@@ -65,11 +74,45 @@ function tripQueries(intent: StructuredTripIntent): string[] {
   ].filter((value): value is string => Boolean(value));
 }
 
-function queryRelatesToTrip(query: string, intent: StructuredTripIntent): boolean {
-  const normalized = query.trim().toLocaleLowerCase();
-  return tripQueries(intent).some((tripQuery) => {
-    const expected = tripQuery.trim().toLocaleLowerCase();
-    return normalized === expected || normalized.includes(expected) || expected.includes(normalized);
+function textsRelate(left: string, right: string): boolean {
+  const first = left.trim().toLocaleLowerCase();
+  const second = right.trim().toLocaleLowerCase();
+  return Boolean(first) && Boolean(second) && (
+    first === second || first.includes(second) || second.includes(first)
+  );
+}
+
+function locationHintTexts(location: PlanLocationHint): string[] {
+  const texts = [
+    location.query,
+    location.selected?.name ?? undefined,
+    location.selected?.label,
+    location.selected?.addressLine1 ?? undefined,
+    ...(location.candidates ?? []).flatMap((candidate) => [
+      candidate.location?.name ?? undefined,
+      candidate.location?.label,
+      candidate.location?.addressLine1 ?? undefined,
+    ]),
+  ];
+  return texts.filter((value): value is string => Boolean(value));
+}
+
+function queryRelatesToTrip(
+  query: string,
+  intent: StructuredTripIntent,
+  field: "origin" | "destination" | "waypoint" | null,
+  locations: PlanLocationHint[],
+): boolean {
+  if (tripQueries(intent).some((tripQuery) => textsRelate(query, tripQuery))) {
+    return true;
+  }
+  return locations.some((location) => {
+    if (field === "origin" || field === "destination") {
+      if (location.field !== field) return false;
+    } else if (field === "waypoint" && !location.field.startsWith("waypoint:")) {
+      return false;
+    }
+    return locationHintTexts(location).some((hint) => textsRelate(query, hint));
   });
 }
 
@@ -80,6 +123,7 @@ export function requireExecutionPlan(value: unknown): ExecutionPlan {
 export function validateExecutionPlan(
   plan: ExecutionPlan,
   intent: StructuredTripIntent,
+  locations: PlanLocationHint[] = [],
 ): { ok: true; value: ValidatedExecutionPlan } | { ok: false; issues: PlanValidationIssue[] } {
   const issues: PlanValidationIssue[] = [];
   const ids = new Set<string>();
@@ -98,7 +142,10 @@ export function validateExecutionPlan(
     if (step.tool === "geocode_place") {
       if (!step.arguments.query || !step.arguments.field) {
         issues.push({ stepId: step.id, message: "Geocoding requires a query and trip field." });
-      } else if (!queryRelatesToTrip(step.arguments.query, intent) && step.arguments.field !== "waypoint") {
+      } else if (
+        step.arguments.field !== "waypoint" &&
+        !queryRelatesToTrip(step.arguments.query, intent, step.arguments.field, locations)
+      ) {
         issues.push({ stepId: step.id, message: "Geocoding query must relate to the current trip." });
       }
     }
@@ -107,8 +154,13 @@ export function validateExecutionPlan(
         issues.push({ stepId: step.id, message: "Nearby search requires a query and a verified proximity source." });
       }
     }
-    if (step.tool === "estimate_stop_duration" && (!step.arguments.placeName || !step.arguments.category)) {
-      issues.push({ stepId: step.id, message: "Stop-duration estimates require a place name and category." });
+    if (step.tool === "estimate_stop_duration") {
+      const fallback = intent.waypoints[step.arguments.waypointIndex ?? 0]?.location.text
+        ?? intent.waypoints[0]?.location.text
+        ?? null;
+      if (!(step.arguments.placeName || fallback) || !(step.arguments.category || fallback)) {
+        issues.push({ stepId: step.id, message: "Stop-duration estimates require a place name and category." });
+      }
     }
   }
 
@@ -137,6 +189,25 @@ export function validateExecutionPlan(
       !plan.steps.some((step) => step.tool === "search_nearby_places"))
   ) {
     issues.push({ stepId: null, message: "Along-route search requires a route and a nearby search." });
+  }
+  if (!plan.clarificationRequired && plan.selectionAuthority !== "ask_user") {
+    intent.waypoints.forEach((waypoint, index) => {
+      const resolved = locations.some((location) => location.field === `waypoint:${index}` && location.selected);
+      const planned = plan.steps.some((step) =>
+        (step.tool === "geocode_place" && step.arguments.field === "waypoint" && (step.arguments.waypointIndex ?? 0) === index) ||
+        (step.tool === "search_nearby_places" && (
+          step.arguments.query === waypoint.location.text ||
+          step.arguments.category === waypoint.location.text ||
+          step.arguments.searchMode === "along_route"
+        )),
+      );
+      if (!resolved && !planned) {
+        issues.push({
+          stepId: null,
+          message: `Required stop "${waypoint.location.text}" must be resolved before proposing a route.`,
+        });
+      }
+    });
   }
 
   const orderedSteps = topologicalSort(plan.steps);

@@ -13,7 +13,7 @@ import { aiChatService } from "./ai-chat.service.js";
 import { conversationStore } from "./conversation.store.js";
 import { chatMessageSchema } from "./ai.validation.js";
 import { z } from "zod";
-import { ExpiredProposalError, ProposalNotFoundError, StaleProposalError, proposalService } from "./proposal.service.js";
+import { ExpiredProposalError, InfeasibleProposalError, ProposalNotFoundError, StaleProposalError, UnknownConstraintAcknowledgementError, proposalService } from "./proposal.service.js";
 import { createCorrelationId, logDiagnostic } from "./diagnostics.js";
 import type { LocationResult } from "@gosmart/shared";
 
@@ -39,7 +39,10 @@ function toLocationResult(location: {
 
 export const aiRouter = Router();
 const proposalParams = z.object({ proposalId: z.string().uuid() });
-const proposalBody = z.object({ revision: z.number().int().positive() });
+const proposalBody = z.object({
+  revision: z.number().int().positive(),
+  acknowledgeUnknownConstraints: z.boolean().optional(),
+});
 
 aiRouter.post(
   "/chat",
@@ -109,7 +112,11 @@ aiRouter.post(
         executionPlan: result.orchestration?.plan ?? null,
         toolTraces: traces,
         llmPlan: result.orchestration?.llmPlan ?? null,
+        planFailures: result.orchestration?.planFailures ?? [],
         replanAttempts: result.orchestration?.replanAttempts ?? 0,
+        extractedConstraints: result.tripIntent.constraints,
+        constraintDiagnostics: result.orchestration?.constraintDiagnostics ?? null,
+        proposalFeasibility: result.proposal?.feasibility ?? null,
         recoveryAttempts: (result.orchestration?.replanAttempts ?? 0) + traces.filter((trace) => !trace.result.success).length,
         proposal: result.proposal,
         failureReason: result.proposal || result.locationRequest || result.clarificationQuestion
@@ -153,12 +160,14 @@ aiRouter.post("/proposals/:proposalId/confirm", requireTrustedOrigin, requireAut
   const body = proposalBody.safeParse(request.body);
   if (!params.success || !body.success) return void response.status(400).json({ error: "Invalid proposal confirmation" });
   try {
-    const result = await proposalService.confirm(request.authenticatedSessionId!, request.authenticatedUser!.userId, params.data.proposalId, body.data.revision);
+    const result = await proposalService.confirm(request.authenticatedSessionId!, request.authenticatedUser!.userId, params.data.proposalId, body.data.revision, body.data.acknowledgeUnknownConstraints ?? false);
     logDevelopment("confirmation", createCorrelationId(), { proposalId: params.data.proposalId, revision: body.data.revision, created: result.created, tripId: result.trip.tripId });
     response.status(result.created ? 201 : 200).json({ trip: result.trip, proposalId: params.data.proposalId, revision: body.data.revision });
   } catch (error) {
     if (error instanceof ProposalNotFoundError) return void response.status(404).json({ error: "Pending proposal not found" });
     if (error instanceof StaleProposalError || error instanceof ExpiredProposalError) return void response.status(409).json({ error: "Proposal is stale or expired" });
+    if (error instanceof InfeasibleProposalError) return void response.status(409).json({ error: "This proposal does not satisfy a required constraint" });
+    if (error instanceof UnknownConstraintAcknowledgementError) return void response.status(409).json({ error: "Unverified constraints must be acknowledged before confirmation" });
     console.error("Proposal confirmation failed");
     response.status(503).json({ error: "Trip could not be saved" });
   }

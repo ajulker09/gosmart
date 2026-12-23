@@ -41,7 +41,11 @@ export interface PlanFailure {
 export interface PlanExecutionState {
   locations: ResolvedLocation[];
   route: ComputedRoute | null;
+  proposalRoute: ComputedRoute | null;
+  baselineRoute: ComputedRoute | null;
   nearby: LocationResult[];
+  candidateRoutes: Array<{ location: LocationResult; route: ComputedRoute }>;
+  stopEstimates: Array<{ placeName: string; estimatedMinutes: number; isEstimate: boolean }>;
   assumptions: string[];
   clarification: { field: LocationField; question: string; status: ResolvedLocation["status"] } | null;
   failures: PlanFailure[];
@@ -90,7 +94,11 @@ export async function executeValidatedPlan(options: {
   const state: PlanExecutionState = {
     locations: [...options.locations],
     route: null,
+    proposalRoute: null,
+    baselineRoute: null,
     nearby: [],
+    candidateRoutes: [],
+    stopEstimates: [],
     assumptions: [],
     clarification: null,
     failures: [],
@@ -124,12 +132,39 @@ export async function executeValidatedPlan(options: {
       continue;
     }
     if (step.tool === "estimate_stop_duration") {
+      const waypoint = options.intent.waypoints[step.arguments.waypointIndex ?? 0] ?? options.intent.waypoints[0];
+      const placeName = step.arguments.placeName ?? waypoint?.location.text ?? null;
+      const category = step.arguments.category ?? waypoint?.location.text ?? null;
+      const requestedMinutes = step.arguments.requestedMinutes ?? waypoint?.stopDurationMinutes ?? null;
+      if (!placeName || !category) {
+        state.failures.push({
+          stepId: step.id,
+          tool: step.tool,
+          code: "invalid_arguments",
+          message: "Stop-duration estimates require a place name and category.",
+          retryable: true,
+        });
+        continue;
+      }
       const result = await executeTool(options.runtime, "estimate_stop_duration", {
-        placeName: step.arguments.placeName,
-        category: step.arguments.category,
-        requestedMinutes: step.arguments.requestedMinutes,
+        placeName,
+        category,
+        requestedMinutes,
       });
-      recordToolResult(step, result, state);
+      if (!recordToolResult(step, result, state)) continue;
+      if (result.success && typeof result.data === "object" && result.data !== null && "estimatedMinutes" in result.data) {
+        const data = result.data as { estimatedMinutes: number; isEstimate: boolean };
+        state.stopEstimates.push({
+          placeName,
+          estimatedMinutes: data.estimatedMinutes,
+          isEstimate: requestedMinutes === null,
+        });
+      }
+      state.completedStepIds.push(step.id);
+      continue;
+    }
+    if (step.tool === "evaluate_constraints" || step.tool === "compare_alternatives") {
+      state.completedStepIds.push(step.id);
     }
   }
 
@@ -298,9 +333,10 @@ async function executeNearbyStep(
     return;
   }
 
-  const samples = step.arguments.proximityFrom === "route_sample" && state.route
-    ? sampleRoutePoints(state.route, 3)
-    : [coordinateFor(step.arguments.proximityFrom, state.locations, options.currentLocation, state.route)].filter(
+  const searchRoute = state.baselineRoute ?? state.route;
+  const samples = step.arguments.proximityFrom === "route_sample" && searchRoute
+    ? sampleRoutePoints(searchRoute, 3)
+    : [coordinateFor(step.arguments.proximityFrom, state.locations, options.currentLocation, searchRoute)].filter(
         (point): point is { latitude: number; longitude: number } => point !== null,
       );
   if (samples.length === 0) {
@@ -368,8 +404,10 @@ async function executeNearbyStep(
 
   let chosen = await chooseAuthorizedCandidate(ranked, decision.criteria, options, state, origin);
   const destination = findLocation(state.locations, "destination")?.selected ?? null;
-  if (alongRoute && origin && destination && state.route) {
-    let best: { location: LocationResult; extra: number } | null = null;
+  const baseline = state.baselineRoute ?? state.route;
+  if (alongRoute && origin && destination && baseline) {
+    let best: { location: LocationResult; extra: number; duration: number } | null = null;
+    const minimizeTime = options.intent.constraints.some((constraint) => constraint.type === "minimize_driving_time");
     for (const candidate of ranked.slice(0, MAX_ALONG_ROUTE_EVALUATIONS)) {
       const evaluated = await executeTool(options.runtime, "compute_route", {
         origin: { latitude: origin.latitude, longitude: origin.longitude },
@@ -383,8 +421,11 @@ async function executeNearbyStep(
       });
       const route = asRoute(evaluated);
       if (!route) continue;
-      const extra = route.distanceMeters - state.route.distanceMeters;
-      if (!best || extra < best.extra) best = { location: candidate.location, extra };
+      state.candidateRoutes.push({ location: candidate.location, route });
+      const extra = route.distanceMeters - baseline.distanceMeters;
+      const duration = route.durationSeconds - baseline.durationSeconds;
+      const better = !best || (minimizeTime ? duration < best.duration || (duration === best.duration && extra < best.extra) : extra < best.extra);
+      if (better) best = { location: candidate.location, extra, duration };
     }
     if (best) chosen = ranked.find((candidate) => candidate.location.id === best?.location.id) ?? chosen;
   }
@@ -429,11 +470,26 @@ async function executeRouteStep(
     });
     return;
   }
+  const requiredWaypoints = options.intent.waypoints;
   const waypoints = step.arguments.includeWaypoints === false
     ? []
-    : options.intent.waypoints
+    : requiredWaypoints
         .map((_, index) => findLocation(state.locations, `waypoint:${index}`)?.selected)
         .filter((location): location is LocationResult => Boolean(location));
+  if (
+    step.arguments.includeWaypoints !== false &&
+    requiredWaypoints.length > 0 &&
+    waypoints.length !== requiredWaypoints.length
+  ) {
+    state.failures.push({
+      stepId: step.id,
+      tool: step.tool,
+      code: "unresolved_locations",
+      message: "Required stops must be resolved before calculating the trip route.",
+      retryable: true,
+    });
+    return;
+  }
   const result = await executeTool(options.runtime, "compute_route", {
     origin: { latitude: origin.latitude, longitude: origin.longitude },
     destination: { latitude: destination.latitude, longitude: destination.longitude },
@@ -443,8 +499,8 @@ async function executeRouteStep(
     })),
   });
   if (!recordToolResult(step, result, state)) return;
-  state.route = asRoute(result);
-  if (!state.route) {
+  const computed = asRoute(result);
+  if (!computed) {
     state.failures.push({
       stepId: step.id,
       tool: step.tool,
@@ -453,6 +509,14 @@ async function executeRouteStep(
       retryable: true,
     });
     return;
+  }
+  state.route = computed;
+  if (step.arguments.includeWaypoints === false) {
+    state.baselineRoute = computed;
+    if (requiredWaypoints.length === 0) state.proposalRoute = computed;
+  } else {
+    state.proposalRoute = computed;
+    if (waypoints.length === 0) state.baselineRoute = computed;
   }
   state.completedStepIds.push(step.id);
 }
