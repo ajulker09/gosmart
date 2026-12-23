@@ -1,11 +1,27 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { LocationResult, SavedTrip, TripProposal } from "@gosmart/shared";
-import { confirmProposal, rejectProposal, sendChatMessage } from "../../api/ai";
+import { confirmProposal, rejectProposal, sendChatMessage, type ChatLocationPayload } from "../../api/ai";
+import { requestBrowserLocation } from "../map/geolocation";
 
 interface ChatMessage {
   id: number;
   role: "user" | "assistant";
   text: string;
+}
+
+function toChatLocation(
+  location: LocationResult,
+  extras: { capturedAt?: string; accuracyMeters?: number } = {},
+): ChatLocationPayload {
+  return {
+    id: location.id,
+    label: location.label,
+    latitude: location.latitude,
+    longitude: location.longitude,
+    resultType: location.resultType,
+    ...(extras.capturedAt ? { capturedAt: extras.capturedAt } : {}),
+    ...(extras.accuracyMeters === undefined ? {} : { accuracyMeters: extras.accuracyMeters }),
+  };
 }
 
 export function AiChatPanel({ currentLocation = null, onProposalChange = () => undefined, onTripConfirmed = () => undefined }: {
@@ -20,6 +36,44 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   const nextMessageId = useRef(0);
   const [proposal, setProposal] = useState<TripProposal | null>(null);
   const [proposalStatus, setProposalStatus] = useState<"idle" | "working">("idle");
+  const gpsLocationRef = useRef<ChatLocationPayload | null>(null);
+
+  useEffect(() => {
+    if (currentLocation?.resultType === "gps") {
+      gpsLocationRef.current = toChatLocation(currentLocation);
+    }
+  }, [currentLocation]);
+
+  async function resolveLocationIfNeeded(message: string, response: Awaited<ReturnType<typeof sendChatMessage>>) {
+    if (!response.locationRequest) return response;
+    const location = await requestBrowserLocation();
+    if (location.status !== "granted") {
+      return sendChatMessage(message, gpsLocationRef.current, {
+        continuePlanning: true,
+        locationStatus: location.status,
+      });
+    }
+    const payload = toChatLocation(
+      {
+        id: `gps:${location.position.latitude},${location.position.longitude}`,
+        label: "Current location",
+        latitude: location.position.latitude,
+        longitude: location.position.longitude,
+        resultType: "gps",
+      },
+      {
+        capturedAt: location.capturedAt,
+        ...(location.position.accuracyMeters === undefined
+          ? {}
+          : { accuracyMeters: location.position.accuracyMeters }),
+      },
+    );
+    gpsLocationRef.current = payload;
+    return sendChatMessage(message, payload, {
+      continuePlanning: true,
+      locationStatus: "granted",
+    });
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,7 +89,8 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     setIsLoading(true);
 
     try {
-      const response = await sendChatMessage(message, currentLocation);
+      const initial = await sendChatMessage(message, gpsLocationRef.current);
+      const response = await resolveLocationIfNeeded(message, initial);
       setMessages((current) => [
         ...current,
         {
@@ -89,7 +144,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
               </span>
               <h2 className="mt-4 text-lg font-semibold text-slate-900">Plan with GoSmart</h2>
               <p className="mt-2 text-sm leading-6 text-slate-500">
-                Send a message and GoSmart will briefly acknowledge it.
+                Ask for a route, a nearby stop, or a change to the current trip.
               </p>
             </div>
           </div>
@@ -121,6 +176,11 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
           <section aria-label="AI trip proposal" className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
             <p className="font-semibold text-slate-900">Trip proposal · revision {proposal.revision}</p>
             <p className="mt-1 text-slate-700">{proposal.origin.label} → {proposal.destination.label}</p>
+            {proposal.waypoints.length > 0 ? (
+              <p className="mt-1 text-xs text-slate-600">
+                Stops: {proposal.waypoints.map((waypoint) => waypoint.name ?? waypoint.label).join(" · ")}
+              </p>
+            ) : null}
             <p className="mt-1 text-xs text-slate-600">{Math.round(proposal.totalDistanceMeters / 100) / 10} km · {Math.round(proposal.estimatedDrivingDurationSeconds / 60)} min driving</p>
             <div className="mt-3 flex gap-2">
               <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
@@ -151,7 +211,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
             </svg>
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-slate-400">Messages are sent as standalone requests.</p>
+        <p className="mt-2 text-center text-xs text-slate-400">GoSmart keeps this conversation while you plan.</p>
       </form>
     </section>
   );

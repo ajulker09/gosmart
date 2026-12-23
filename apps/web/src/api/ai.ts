@@ -2,6 +2,13 @@ import type { AiChatResponse, LocationResult, ProposalConfirmationResponse, Save
 import { ApiError } from "./auth";
 
 const CHAT_TIMEOUT_MS = 30_000;
+export type ChatLocationStatus = "granted" | "denied" | "unavailable" | "timeout" | "stale";
+
+export interface ChatLocationPayload extends LocationResult {
+  capturedAt?: string;
+  accuracyMeters?: number;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 async function safeError(response: Response): Promise<ApiError> {
   let message = "AI chat is temporarily unavailable. Please try again.";
@@ -13,12 +20,39 @@ function parseProposal(value: unknown): TripProposal | null {
   if (!isRecord(value) || typeof value.proposalId !== "string" || typeof value.revision !== "number" || !isRecord(value.origin) || !isRecord(value.destination) || !Array.isArray(value.waypoints) || !isRecord(value.route)) throw new Error("The server returned an invalid trip proposal");
   return value as unknown as TripProposal;
 }
-export async function sendChatMessage(message: string, currentLocation: LocationResult | null): Promise<AiChatResponse> {
-  const response = await fetch("/api/ai/chat", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, currentLocation }), signal: AbortSignal.timeout(CHAT_TIMEOUT_MS) });
+function parseLocationRequest(value: unknown): AiChatResponse["locationRequest"] {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value) || value.purpose !== "origin") throw new Error("The server returned an invalid AI response");
+  return { purpose: "origin" };
+}
+export async function sendChatMessage(
+  message: string,
+  currentLocation: ChatLocationPayload | null,
+  options: { continuePlanning?: boolean; locationStatus?: ChatLocationStatus } = {},
+): Promise<AiChatResponse> {
+  const response = await fetch("/api/ai/chat", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message,
+      currentLocation,
+      ...(options.continuePlanning ? { continuePlanning: true } : {}),
+      ...(options.locationStatus ? { locationStatus: options.locationStatus } : {}),
+    }),
+    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
+  });
   if (!response.ok) throw await safeError(response);
   const body: unknown = await response.json();
   if (!isRecord(body) || typeof body.message !== "string" || !body.message.trim() || typeof body.intent !== "string" || !(body.clarificationQuestion === null || typeof body.clarificationQuestion === "string")) throw new Error("The server returned an invalid AI response");
-  return { message: body.message, intent: body.intent, tripIntent: body.tripIntent, clarificationQuestion: body.clarificationQuestion, proposal: parseProposal(body.proposal) };
+  return {
+    message: body.message,
+    intent: body.intent,
+    tripIntent: body.tripIntent,
+    clarificationQuestion: body.clarificationQuestion,
+    proposal: parseProposal(body.proposal),
+    locationRequest: parseLocationRequest(body.locationRequest),
+  };
 }
 export async function confirmProposal(proposal: TripProposal): Promise<SavedTrip> {
   const response = await fetch(`/api/ai/proposals/${encodeURIComponent(proposal.proposalId)}/confirm`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: proposal.revision }) });

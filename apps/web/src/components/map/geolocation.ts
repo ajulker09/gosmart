@@ -112,6 +112,58 @@ export function createOriginFeatureCollection(
   return { type: "FeatureCollection", features };
 }
 
+export const GEOLOCATION_OPTIONS: PositionOptions = {
+  enableHighAccuracy: true,
+  maximumAge: 60_000,
+  timeout: 10_000,
+};
+
+export type BrowserLocationFailure = "denied" | "unavailable" | "timeout";
+
+export type BrowserLocationResult =
+  | { status: "granted"; position: OriginPosition; capturedAt: string }
+  | { status: BrowserLocationFailure; message: string };
+
+export function requestBrowserLocation(): Promise<BrowserLocationResult> {
+  const geolocation = navigator.geolocation;
+  if (!geolocation) {
+    return Promise.resolve({
+      status: "unavailable",
+      message: "Location isn't available in this browser. Choose a starting address instead.",
+    });
+  }
+
+  return new Promise((resolve) => {
+    geolocation.getCurrentPosition(
+      (result) => {
+        const position: OriginPosition = {
+          accuracyMeters: result.coords.accuracy,
+          latitude: result.coords.latitude,
+          longitude: result.coords.longitude,
+        };
+        if (!isValidOriginPosition(position)) {
+          resolve({
+            status: "unavailable",
+            message: "The browser returned an invalid location. Choose a starting address instead.",
+          });
+          return;
+        }
+        resolve({
+          status: "granted",
+          position,
+          capturedAt: new Date(result.timestamp || Date.now()).toISOString(),
+        });
+      },
+      (error) => {
+        const status: BrowserLocationFailure =
+          error.code === 1 ? "denied" : error.code === 3 ? "timeout" : "unavailable";
+        resolve({ status, message: getGeolocationErrorMessage(error.code) });
+      },
+      GEOLOCATION_OPTIONS,
+    );
+  });
+}
+
 export function getGeolocationErrorMessage(code: number) {
   switch (code) {
     case 1:

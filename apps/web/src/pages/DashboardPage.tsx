@@ -55,6 +55,7 @@ export function DashboardPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [origin, setOrigin] = useState<SelectedLocation | null>(null);
+  const [gpsLocation, setGpsLocation] = useState<LocationResult | null>(null);
   const [destination, setDestination] = useState<LocationResult | null>(null);
   const [waypoints, setWaypoints] = useState<WaypointSelection[]>([]);
   const [route, setRoute] = useState<ComputedRoute | null>(null);
@@ -182,6 +183,15 @@ export function DashboardPage() {
         : { accuracyMeters: position.accuracyMeters }),
     };
     setOrigin(temporary);
+    if (source === "gps") {
+      setGpsLocation({
+        id: temporary.id,
+        label: temporary.label,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        resultType: "gps",
+      });
+    }
 
     void reverseGeocode(position.latitude, position.longitude)
       .then((location) => {
@@ -190,12 +200,21 @@ export function DashboardPage() {
           current?.id === temporary.id
             ? {
                 ...location,
+                latitude: source === "gps" ? position.latitude : location.latitude,
+                longitude: source === "gps" ? position.longitude : location.longitude,
                 ...(current.accuracyMeters === undefined
                   ? {}
                   : { accuracyMeters: current.accuracyMeters }),
               }
             : current,
         );
+        if (source === "gps") {
+          setGpsLocation((current) =>
+            current?.id === temporary.id
+              ? { ...current, label: location.label, ...(location.name ? { name: location.name } : {}) }
+              : current,
+          );
+        }
       })
       .catch(() => {
         // The selected coordinates remain usable when an address lookup fails.
@@ -446,7 +465,7 @@ export function DashboardPage() {
               className="h-full"
             >
               <AiChatPanel
-                currentLocation={origin}
+                currentLocation={gpsLocation}
                 onProposalChange={handleAiProposal}
                 onTripConfirmed={(trip) => rememberSavedTrip(trip)}
               />

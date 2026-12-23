@@ -13,8 +13,8 @@ import mapLibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   createOriginFeatureCollection,
-  getGeolocationErrorMessage,
   isValidOriginPosition,
+  requestBrowserLocation,
   type OriginPosition,
 } from "./geolocation";
 
@@ -456,48 +456,26 @@ export function MapView({
     setLocationStatus("locating");
     setLocationMessage("Finding your location…");
 
-    geolocation.getCurrentPosition(
-      (result) => {
-        if (
-          !isMountedRef.current ||
-          !mapRef.current ||
-          requestId !== locationRequestRef.current
-        ) {
-          return;
-        }
+    void requestBrowserLocation().then((result) => {
+      if (
+        !isMountedRef.current ||
+        !mapRef.current ||
+        requestId !== locationRequestRef.current
+      ) {
+        return;
+      }
 
-        const position: OriginPosition = {
-          accuracyMeters: result.coords.accuracy,
-          latitude: result.coords.latitude,
-          longitude: result.coords.longitude,
-        };
-
-        if (!isValidOriginPosition(position)) {
-          setLocationStatus("error");
-          setLocationMessage(
-            "The browser returned an invalid location. Choose an origin on the map instead.",
-          );
-          return;
-        }
-
-        showOrigin(mapRef.current, position);
-        onOriginChangeRef.current?.(position, "gps");
-        setLocationStatus("selected");
-        setLocationMessage("Using your current location as the origin.");
-      },
-      (error) => {
-        if (
-          !isMountedRef.current ||
-          requestId !== locationRequestRef.current
-        ) {
-          return;
-        }
-
+      if (result.status !== "granted") {
         setLocationStatus("error");
-        setLocationMessage(getGeolocationErrorMessage(error.code));
-      },
-      { enableHighAccuracy: true, maximumAge: 60_000, timeout: 10_000 },
-    );
+        setLocationMessage(result.message);
+        return;
+      }
+
+      showOrigin(mapRef.current, result.position);
+      onOriginChangeRef.current?.(result.position, "gps");
+      setLocationStatus("selected");
+      setLocationMessage("Using your current location as the origin.");
+    });
   }
 
   function handleManualSelection() {
