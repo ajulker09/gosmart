@@ -105,7 +105,7 @@ export async function findAuthenticatedUser(token: string) {
     return null;
   }
 
-  return session.user;
+  return { sessionId: session.sessionId, user: session.user };
 }
 
 export function readSessionToken(request: Request): string | undefined {

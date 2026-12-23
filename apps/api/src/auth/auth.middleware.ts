@@ -15,6 +15,7 @@ declare global {
   namespace Express {
     interface Request {
       authenticatedUser?: AuthenticatedUser;
+      authenticatedSessionId?: string;
     }
   }
 }
@@ -72,7 +73,8 @@ export async function requireAuthentication(
       return;
     }
 
-    request.authenticatedUser = user;
+    request.authenticatedUser = user.user;
+    request.authenticatedSessionId = user.sessionId;
     next();
   } catch {
     console.error("Authentication lookup failed");

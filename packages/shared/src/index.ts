@@ -108,3 +108,37 @@ export interface TripResponse {
 export interface TripsResponse {
   trips: SavedTrip[];
 }
+
+export interface TripProposalStop extends LocationResult {
+  estimatedStopDurationSeconds: number;
+}
+
+export interface TripProposal {
+  proposalId: string;
+  revision: number;
+  expiresAt: string;
+  origin: TripProposalStop;
+  destination: TripProposalStop;
+  waypoints: TripProposalStop[];
+  route: ComputedRoute;
+  totalDistanceMeters: number;
+  estimatedDrivingDurationSeconds: number;
+  estimatedStopDurationSeconds: number;
+  assumptions: string[];
+  unresolvedConstraints: string[];
+  explanation: string;
+}
+
+export interface AiChatResponse {
+  message: string;
+  intent: string;
+  tripIntent: unknown;
+  clarificationQuestion: string | null;
+  proposal: TripProposal | null;
+}
+
+export interface ProposalConfirmationResponse {
+  trip: SavedTrip;
+  proposalId: string;
+  revision: number;
+}

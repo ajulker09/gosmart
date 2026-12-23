@@ -1,0 +1,115 @@
+import { z } from "zod";
+
+export const userIntentSchema = z.enum([
+  "plan_trip",
+  "modify_trip",
+  "general_conversation",
+  "clarification",
+  "unsupported_request",
+]);
+
+export const constraintStrengthSchema = z.enum(["hard", "soft"]);
+
+export const tripLocationSchema = z.object({
+  text: z.string().min(1).max(300),
+  strength: constraintStrengthSchema,
+});
+
+export const tripWaypointSchema = z.object({
+  location: tripLocationSchema,
+  stopDurationMinutes: z.number().int().min(0).max(10_080).nullable(),
+});
+
+const locationChangeSchema = z.object({
+  operation: z.enum(["preserve", "set", "clear"]),
+  location: tripLocationSchema.nullable(),
+});
+
+const waypointChangeSchema = z.object({
+  operation: z.enum(["add", "remove", "replace", "clear_all"]),
+  matchText: z.string().min(1).max(300).nullable(),
+  position: z.number().int().min(1).max(10).nullable(),
+  waypoint: tripWaypointSchema.nullable(),
+});
+
+const stopDurationChangeSchema = z.object({
+  operation: z.enum(["set", "remove"]),
+  waypointText: z.string().min(1).max(300),
+  durationMinutes: z.number().int().min(0).max(10_080).nullable(),
+});
+
+export const preferenceCategorySchema = z.enum([
+  "arrival_deadline",
+  "budget",
+  "maximum_detour",
+  "accessibility",
+  "route_preference",
+  "other",
+]);
+
+const preferenceChangeSchema = z.object({
+  category: preferenceCategorySchema,
+  operation: z.enum(["set", "add", "remove", "clear"]),
+  value: z.string().min(1).max(500).nullable(),
+  strength: constraintStrengthSchema.nullable(),
+  target: z.string().min(1).max(300).nullable(),
+});
+
+export const tripIssueSchema = z.object({
+  kind: z.enum(["missing", "ambiguous"]),
+  field: z.string().min(1).max(100),
+  detail: z.string().min(1).max(500),
+});
+
+export const intentExtractionSchema = z.object({
+  intent: userIntentSchema,
+  startsNewTrip: z.boolean(),
+  originChange: locationChangeSchema,
+  destinationChange: locationChangeSchema,
+  waypointChanges: z.array(waypointChangeSchema).max(20),
+  stopDurationChanges: z.array(stopDurationChangeSchema).max(20),
+  preferenceChanges: z.array(preferenceChangeSchema).max(30),
+  missingOrAmbiguous: z.array(tripIssueSchema).max(20),
+  clarificationQuestion: z.string().min(1).max(500).nullable(),
+  assistantMessage: z.string().min(1).max(1_000),
+});
+
+export const tripPreferenceSchema = z.object({
+  value: z.string().min(1).max(500),
+  strength: constraintStrengthSchema,
+  target: z.string().min(1).max(300).nullable(),
+});
+
+export const structuredTripIntentSchema = z.object({
+  origin: tripLocationSchema.nullable(),
+  destination: tripLocationSchema.nullable(),
+  waypoints: z.array(tripWaypointSchema).max(10),
+  arrivalDeadline: tripPreferenceSchema.nullable(),
+  budget: tripPreferenceSchema.nullable(),
+  maximumDetour: tripPreferenceSchema.nullable(),
+  accessibilityRequirements: z.array(tripPreferenceSchema).max(20),
+  routePreferences: z.array(tripPreferenceSchema).max(20),
+  otherPreferences: z.array(tripPreferenceSchema).max(20),
+  missingOrAmbiguous: z.array(tripIssueSchema).max(20),
+});
+
+export type UserIntent = z.infer<typeof userIntentSchema>;
+export type IntentExtraction = z.infer<typeof intentExtractionSchema>;
+export type StructuredTripIntent = z.infer<typeof structuredTripIntentSchema>;
+export type TripIssue = z.infer<typeof tripIssueSchema>;
+export type TripPreference = z.infer<typeof tripPreferenceSchema>;
+
+export function createEmptyTripIntent(): StructuredTripIntent {
+  return {
+    origin: null,
+    destination: null,
+    waypoints: [],
+    arrivalDeadline: null,
+    budget: null,
+    maximumDetour: null,
+    accessibilityRequirements: [],
+    routePreferences: [],
+    otherPreferences: [],
+    missingOrAmbiguous: [],
+  };
+}

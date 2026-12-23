@@ -1,4 +1,4 @@
-import { afterAll, beforeEach } from "vitest";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
 import {
   disconnectPrismaClient,
   getPrismaClient,
@@ -9,6 +9,7 @@ import {
 } from "../src/auth/auth.routes.js";
 import { placesRateLimit } from "../src/places/places.routes.js";
 import { routesRateLimit } from "../src/routes/routes.routes.js";
+import { conversationStore } from "../src/ai/conversation.store.js";
 
 function assertIsolatedTestDatabase(): void {
   const databaseUrl = process.env.DATABASE_URL;
@@ -34,6 +35,7 @@ async function cleanTestDatabase(): Promise<void> {
 }
 
 beforeEach(async () => {
+  conversationStore.clear();
   for (const key of ["127.0.0.1", "::/56"]) {
     await registerRateLimit.resetKey(key);
     await loginRateLimit.resetKey(key);
@@ -41,6 +43,10 @@ beforeEach(async () => {
     await routesRateLimit.resetKey(key);
   }
   await cleanTestDatabase();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 afterAll(async () => {
