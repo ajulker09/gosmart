@@ -129,12 +129,17 @@ export interface TripProposal {
   explanation: string;
 }
 
+export interface AiLocationRequest {
+  purpose: "origin";
+}
+
 export interface AiChatResponse {
   message: string;
   intent: string;
   tripIntent: unknown;
   clarificationQuestion: string | null;
   proposal: TripProposal | null;
+  locationRequest: AiLocationRequest | null;
 }
 
 export interface ProposalConfirmationResponse {

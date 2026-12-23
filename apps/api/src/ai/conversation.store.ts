@@ -2,17 +2,47 @@ import {
   createEmptyTripIntent,
   type StructuredTripIntent,
 } from "./ai.schemas.js";
-import type { TripProposal } from "@gosmart/shared";
+import type {
+  PendingClarification,
+  ResolvedLocation,
+} from "./location-resolution.js";
+import type { LocationResult, TripProposal } from "@gosmart/shared";
+import type { IntentExtraction } from "./ai.schemas.js";
+import type { ToolResult } from "./tool-registry.js";
 
 export interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
 }
 
+export type CurrentLocationStatus =
+  | "unknown"
+  | "requested"
+  | "resolved"
+  | "denied"
+  | "unavailable"
+  | "timeout"
+  | "stale";
+
+export interface CachedToolResult {
+  signature: string;
+  name: string;
+  result: ToolResult<unknown>;
+}
+
 export interface ConversationState {
   history: ConversationMessage[];
   tripIntent: StructuredTripIntent;
   proposal: TripProposal | null;
+  locations: ResolvedLocation[];
+  pendingClarification: PendingClarification | null;
+  currentLocation: LocationResult | null;
+  currentLocationStatus: CurrentLocationStatus;
+  currentLocationCapturedAt: string | null;
+  pendingResumeMessage: string | null;
+  toolCache: CachedToolResult[];
+  lastClarificationKey: string | null;
+  lastExtraction: IntentExtraction | null;
 }
 
 interface StoredConversation extends ConversationState {
@@ -21,10 +51,41 @@ interface StoredConversation extends ConversationState {
 
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_SESSIONS = 500;
+const MAX_TOOL_CACHE = 30;
 const SESSION_IDLE_TTL_MS = 30 * 60 * 1_000;
 
-function emptyState(): ConversationState {
-  return { history: [], tripIntent: createEmptyTripIntent(), proposal: null };
+export function createEmptyConversationState(): ConversationState {
+  return {
+    history: [],
+    tripIntent: createEmptyTripIntent(),
+    proposal: null,
+    locations: [],
+    pendingClarification: null,
+    currentLocation: null,
+    currentLocationStatus: "unknown",
+    currentLocationCapturedAt: null,
+    pendingResumeMessage: null,
+    toolCache: [],
+    lastClarificationKey: null,
+    lastExtraction: null,
+  };
+}
+
+function cloneState(state: ConversationState): ConversationState {
+  return structuredClone({
+    history: state.history,
+    tripIntent: state.tripIntent,
+    proposal: state.proposal,
+    locations: state.locations,
+    pendingClarification: state.pendingClarification,
+    currentLocation: state.currentLocation,
+    currentLocationStatus: state.currentLocationStatus,
+    currentLocationCapturedAt: state.currentLocationCapturedAt,
+    pendingResumeMessage: state.pendingResumeMessage,
+    toolCache: state.toolCache,
+    lastClarificationKey: state.lastClarificationKey,
+    lastExtraction: state.lastExtraction,
+  });
 }
 
 export class ConversationStore {
@@ -33,18 +94,16 @@ export class ConversationStore {
   get(sessionId: string): ConversationState {
     this.prune();
     const stored = this.sessions.get(sessionId);
-    return stored
-      ? structuredClone({ history: stored.history, tripIntent: stored.tripIntent, proposal: stored.proposal })
-      : emptyState();
+    return stored ? cloneState(stored) : createEmptyConversationState();
   }
 
   set(sessionId: string, state: ConversationState): void {
     this.prune();
     this.sessions.delete(sessionId);
     this.sessions.set(sessionId, {
+      ...cloneState(state),
       history: state.history.slice(-MAX_HISTORY_MESSAGES),
-      tripIntent: structuredClone(state.tripIntent),
-      proposal: structuredClone(state.proposal),
+      toolCache: state.toolCache.slice(-MAX_TOOL_CACHE),
       updatedAt: Date.now(),
     });
     while (this.sessions.size > MAX_SESSIONS) {

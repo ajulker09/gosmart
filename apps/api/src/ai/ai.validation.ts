@@ -6,7 +6,11 @@ export const chatMessageSchema = z.object({
     id: z.string().min(1).max(500), label: z.string().min(1).max(500),
     latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180),
     resultType: z.string().min(1).max(100),
+    capturedAt: z.string().datetime().optional(),
+    accuracyMeters: z.number().nonnegative().optional(),
   }).nullable().optional(),
+  continuePlanning: z.boolean().optional(),
+  locationStatus: z.enum(["granted", "denied", "unavailable", "timeout", "stale"]).optional(),
 });
 
 const aiEnvironmentSchema = z.object({

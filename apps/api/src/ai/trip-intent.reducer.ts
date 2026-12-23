@@ -5,6 +5,7 @@ import {
   type TripIssue,
   type TripPreference,
 } from "./ai.schemas.js";
+import type { ResolvedLocation } from "./location-resolution.js";
 
 export interface TripIntentUpdate {
   tripIntent: StructuredTripIntent;
@@ -15,18 +16,45 @@ function normalized(value: string): string {
   return value.trim().toLocaleLowerCase();
 }
 
+function textsMatch(left: string, right: string): boolean {
+  const first = normalized(left);
+  const second = normalized(right);
+  return Boolean(first) && Boolean(second) && (
+    first === second || first.includes(second) || second.includes(first)
+  );
+}
+
+function waypointAliases(
+  intent: StructuredTripIntent,
+  index: number,
+  locations: ResolvedLocation[],
+): string[] {
+  const aliases = [intent.waypoints[index]?.location.text ?? ""];
+  const resolved = locations.find((location) => location.field === `waypoint:${index}`);
+  if (!resolved) return aliases.filter(Boolean);
+  aliases.push(resolved.query);
+  if (resolved.selected?.name) aliases.push(resolved.selected.name);
+  if (resolved.selected?.label) aliases.push(resolved.selected.label);
+  if (resolved.selected?.addressLine1) aliases.push(resolved.selected.addressLine1);
+  return aliases.filter(Boolean);
+}
+
 function findWaypointIndex(
   intent: StructuredTripIntent,
   matchText: string | null,
   position: number | null,
+  locations: ResolvedLocation[] = [],
+  allowSingleStopFallback = false,
 ): number {
-  if (position !== null && position <= intent.waypoints.length) return position - 1;
-  if (matchText === null) return -1;
-  const match = normalized(matchText);
-  return intent.waypoints.findIndex(({ location }) => {
-    const candidate = normalized(location.text);
-    return candidate === match || candidate.includes(match) || match.includes(candidate);
-  });
+  if (position !== null && position >= 1 && position <= intent.waypoints.length) return position - 1;
+  if (matchText !== null) {
+    const matched = intent.waypoints.findIndex((_, index) =>
+      waypointAliases(intent, index, locations).some((alias) => textsMatch(alias, matchText)),
+    );
+    if (matched >= 0) return matched;
+  }
+  if (allowSingleStopFallback && intent.waypoints.length === 1) return 0;
+  return -1;
 }
 
 function samePreference(first: TripPreference, second: TripPreference): boolean {
@@ -95,6 +123,7 @@ function fallbackClarification(issues: TripIssue[]): string | null {
 export function applyIntentExtraction(
   current: StructuredTripIntent,
   extraction: IntentExtraction,
+  locations: ResolvedLocation[] = [],
 ): TripIntentUpdate {
   if (
     extraction.intent === "general_conversation" ||
@@ -123,7 +152,13 @@ export function applyIntentExtraction(
       updated.waypoints = [];
       continue;
     }
-    const index = findWaypointIndex(updated, change.matchText, change.position);
+    const index = findWaypointIndex(
+      updated,
+      change.matchText,
+      change.position,
+      locations,
+      change.operation === "remove" || change.operation === "replace",
+    );
     if (change.operation === "remove") {
       if (index >= 0) updated.waypoints.splice(index, 1);
       continue;
@@ -140,7 +175,7 @@ export function applyIntentExtraction(
   }
 
   for (const change of extraction.stopDurationChanges) {
-    const index = findWaypointIndex(updated, change.waypointText, null);
+    const index = findWaypointIndex(updated, change.waypointText, null, locations);
     if (index >= 0) {
       updated.waypoints[index]!.stopDurationMinutes =
         change.operation === "remove" ? null : change.durationMinutes;

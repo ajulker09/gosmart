@@ -26,7 +26,14 @@ export interface ToolDefinition<I, O> {
   execute(input: I, context: ToolContext): Promise<O>;
 }
 
-const geocodeInput = z.object({ query: z.string().trim().min(2).max(300), limit: z.number().int().min(1).max(5) });
+const geocodeInput = z.object({
+  query: z.string().trim().min(2).max(300),
+  limit: z.number().int().min(1).max(5),
+  proximity: z.object({
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+  }).optional(),
+});
 const nearbyInput = z.object({ query: z.string().trim().min(2).max(200), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), limit: z.number().int().min(1).max(5) });
 const estimateInput = z.object({ placeName: z.string().trim().min(1).max(300), category: z.string().trim().min(1).max(100), requestedMinutes: z.number().int().min(0).max(1440).nullable() });
 const estimateOutput = z.object({ estimatedMinutes: z.number().int().nonnegative(), isEstimate: z.literal(true), basis: z.string() });
@@ -42,12 +49,38 @@ const definitions = {
   geocode_place: {
     name: "geocode_place", description: "Resolve user-provided location text into verified provider candidates. Never choose among multiple plausible candidates without clarification.",
     inputSchema: geocodeInput, outputSchema: z.object({ candidates: z.array(locationSchema) }),
-    async execute(input: GeocodeInput) { return { candidates: await geoapifyProvider.forwardGeocode(input.query, { limit: input.limit }) }; },
+    async execute(input: GeocodeInput) {
+      const options = {
+        limit: input.limit,
+        ...(input.proximity ? { proximity: input.proximity } : {}),
+      };
+      const geocoded = await geoapifyProvider.forwardGeocode(input.query, options);
+      let extras: typeof geocoded = [];
+      if (geocoded.length < input.limit) {
+        try {
+          extras = await geoapifyProvider.autocomplete(input.query, options);
+        } catch {
+          extras = [];
+        }
+      }
+      const unique = new Map(geocoded.map((candidate) => [candidate.id, candidate]));
+      for (const candidate of extras) {
+        if (!unique.has(candidate.id)) unique.set(candidate.id, candidate);
+      }
+      return { candidates: [...unique.values()].slice(0, input.limit) };
+    },
   },
   search_nearby_places: {
     name: "search_nearby_places", description: "Search verified places matching a name or category near a supplied verified coordinate or route point.",
     inputSchema: nearbyInput, outputSchema: z.object({ candidates: z.array(locationSchema) }),
-    async execute(input: NearbyInput) { return { candidates: await geoapifyProvider.autocomplete(input.query, { limit: input.limit, proximity: { latitude: input.latitude, longitude: input.longitude } }) }; },
+    async execute(input: NearbyInput) {
+      return {
+        candidates: await geoapifyProvider.searchNearbyPlaces(input.query, {
+          limit: input.limit,
+          proximity: { latitude: input.latitude, longitude: input.longitude },
+        }),
+      };
+    },
   },
   compute_route: {
     name: "compute_route", description: "Calculate a driving route through an origin, ordered waypoints, and destination using verified coordinates.",

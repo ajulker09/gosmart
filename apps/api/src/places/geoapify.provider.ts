@@ -1,8 +1,11 @@
 import type { LocationResult } from "@gosmart/shared";
+import { categoryForQuery } from "./place-categories.js";
 import type { PlaceProvider, SearchOptions } from "./places.types.js";
 
 const GEOAPIFY_BASE_URL = "https://api.geoapify.com/v1/geocode";
+const GEOAPIFY_PLACES_URL = "https://api.geoapify.com/v2/places";
 const DEFAULT_TIMEOUT_MS = 5_000;
+const DEFAULT_NEARBY_RADIUS_METERS = 20_000;
 
 export class PlaceProviderUnavailableError extends Error {}
 export class PlaceProviderTimeoutError extends Error {}
@@ -24,6 +27,10 @@ interface GeoapifyResult {
 
 interface GeoapifyResponse {
   results?: unknown;
+}
+
+interface GeoapifyPlaceFeature {
+  properties?: GeoapifyResult;
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -100,6 +107,28 @@ export class GeoapifyProvider implements PlaceProvider {
     return results[0] ?? null;
   }
 
+  async searchNearbyPlaces(query: string, options: SearchOptions & { radiusMeters?: number }) {
+    const radiusMeters = options.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS;
+    const category = categoryForQuery(query);
+    if (category && options.proximity) {
+      try {
+        const places = await this.placesSearch(category, options, radiusMeters);
+        if (places.length > 0) return places.slice(0, options.limit);
+      } catch (error) {
+        if (!(error instanceof PlaceProviderUnavailableError) && !(error instanceof PlaceProviderTimeoutError)) {
+          throw error;
+        }
+      }
+    }
+
+    const searched = await this.forwardGeocode(query, options);
+    const candidates = searched.length > 0 ? searched : await this.autocomplete(query, options);
+    if (!options.proximity) return candidates.slice(0, options.limit);
+    return candidates
+      .filter((candidate) => distanceMeters(options.proximity!, candidate) <= radiusMeters)
+      .slice(0, options.limit);
+  }
+
   private search(path: string, query: string, options: SearchOptions) {
     const parameters: Record<string, string> = {
       limit: String(options.limit),
@@ -109,6 +138,51 @@ export class GeoapifyProvider implements PlaceProvider {
       parameters.bias = `proximity:${options.proximity.longitude},${options.proximity.latitude}`;
     }
     return this.request(path, parameters);
+  }
+
+  private async placesSearch(
+    category: string,
+    options: SearchOptions,
+    radiusMeters: number,
+  ): Promise<LocationResult[]> {
+    const apiKey = this.apiKey()?.trim();
+    if (!apiKey) throw new PlaceProviderUnavailableError();
+    if (!options.proximity) return [];
+
+    const url = new URL(GEOAPIFY_PLACES_URL);
+    url.searchParams.set("categories", category);
+    url.searchParams.set(
+      "filter",
+      `circle:${options.proximity.longitude},${options.proximity.latitude},${radiusMeters}`,
+    );
+    url.searchParams.set(
+      "bias",
+      `proximity:${options.proximity.longitude},${options.proximity.latitude}`,
+    );
+    url.searchParams.set("limit", String(options.limit));
+    url.searchParams.set("apiKey", apiKey);
+
+    try {
+      const response = await this.fetchImplementation(url, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!response.ok) throw new PlaceProviderUnavailableError();
+      const body = (await response.json()) as { features?: unknown };
+      if (!Array.isArray(body.features)) throw new PlaceProviderUnavailableError();
+      return body.features
+        .map((feature) => {
+          if (typeof feature !== "object" || feature === null) return null;
+          return normalizeResult((feature as GeoapifyPlaceFeature).properties);
+        })
+        .filter((result): result is LocationResult => result !== null);
+    } catch (error) {
+      if (error instanceof PlaceProviderUnavailableError) throw error;
+      if (error instanceof DOMException && error.name === "TimeoutError") {
+        throw new PlaceProviderTimeoutError();
+      }
+      throw new PlaceProviderUnavailableError();
+    }
   }
 
   private async request(path: string, parameters: Record<string, string>) {
@@ -145,6 +219,22 @@ export class GeoapifyProvider implements PlaceProvider {
       throw new PlaceProviderUnavailableError();
     }
   }
+}
+
+function distanceMeters(
+  first: { latitude: number; longitude: number },
+  second: { latitude: number; longitude: number },
+): number {
+  const earthRadius = 6_371_008.8;
+  const toRadians = (value: number) => (value * Math.PI) / 180;
+  const latitudeDelta = toRadians(second.latitude - first.latitude);
+  const longitudeDelta = toRadians(second.longitude - first.longitude);
+  const firstLatitude = toRadians(first.latitude);
+  const secondLatitude = toRadians(second.latitude);
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
+  return 2 * earthRadius * Math.asin(Math.min(1, Math.sqrt(haversine)));
 }
 
 export const geoapifyProvider = new GeoapifyProvider();

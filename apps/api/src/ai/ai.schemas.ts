@@ -61,6 +61,19 @@ export const tripIssueSchema = z.object({
   detail: z.string().min(1).max(500),
 });
 
+export const candidateSelectionSchema = z.object({
+  field: z.enum(["origin", "destination", "waypoint"]).nullable(),
+  strategy: z.enum(["choose", "delegate", "closest"]).nullable(),
+  candidateNumber: z.number().int().min(1).max(10).nullable(),
+  selectionText: z.string().min(1).max(300).nullable(),
+});
+
+export const placeSearchSchema = z.object({
+  query: z.string().min(1).max(200),
+  mode: z.enum(["nearby", "along_route"]),
+  role: z.enum(["destination", "waypoint"]),
+});
+
 export const intentExtractionSchema = z.object({
   intent: userIntentSchema,
   startsNewTrip: z.boolean(),
@@ -72,6 +85,10 @@ export const intentExtractionSchema = z.object({
   missingOrAmbiguous: z.array(tripIssueSchema).max(20),
   clarificationQuestion: z.string().min(1).max(500).nullable(),
   assistantMessage: z.string().min(1).max(1_000),
+  originUsesCurrentLocation: z.boolean(),
+  answersPendingClarification: z.boolean(),
+  candidateSelection: candidateSelectionSchema.nullable(),
+  placeSearch: placeSearchSchema.nullable(),
 });
 
 export const tripPreferenceSchema = z.object({
@@ -98,6 +115,8 @@ export type IntentExtraction = z.infer<typeof intentExtractionSchema>;
 export type StructuredTripIntent = z.infer<typeof structuredTripIntentSchema>;
 export type TripIssue = z.infer<typeof tripIssueSchema>;
 export type TripPreference = z.infer<typeof tripPreferenceSchema>;
+export type CandidateSelection = z.infer<typeof candidateSelectionSchema>;
+export type PlaceSearch = z.infer<typeof placeSearchSchema>;
 
 export function createEmptyTripIntent(): StructuredTripIntent {
   return {

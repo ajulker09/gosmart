@@ -14,15 +14,27 @@ import { conversationStore } from "./conversation.store.js";
 import { chatMessageSchema } from "./ai.validation.js";
 import { z } from "zod";
 import { ExpiredProposalError, ProposalNotFoundError, StaleProposalError, proposalService } from "./proposal.service.js";
+import { createCorrelationId, logDiagnostic } from "./diagnostics.js";
+import type { LocationResult } from "@gosmart/shared";
 
-function shouldLogMessageContent(): boolean {
-  return process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
+function logDevelopment(event: string, correlationId: string, details: Record<string, unknown>): void {
+  logDiagnostic(correlationId, event, details);
 }
 
-function logDevelopment(event: string, details: Record<string, unknown>): void {
-  if (shouldLogMessageContent()) {
-    console.info(`[AI chat] ${event}\n${JSON.stringify(details, null, 2)}`);
-  }
+function toLocationResult(location: {
+  id: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  resultType: string;
+}): LocationResult {
+  return {
+    id: location.id,
+    label: location.label,
+    latitude: location.latitude,
+    longitude: location.longitude,
+    resultType: location.resultType,
+  };
 }
 
 export const aiRouter = Router();
@@ -41,30 +53,69 @@ aiRouter.post(
     }
 
     const startedAt = performance.now();
-    logDevelopment("received", {
+    const correlationId = createCorrelationId();
+    const previous = conversationStore.get(request.authenticatedSessionId!);
+    logDevelopment("received", correlationId, {
       message: parsed.data.message,
-      previousTripIntent: conversationStore.get(request.authenticatedSessionId!).tripIntent,
+      previousTripIntent: previous.tripIntent,
+      pendingClarification: previous.pendingClarification,
+      storedLocations: previous.locations,
+      currentLocationStatus: previous.currentLocationStatus,
+      continuePlanning: parsed.data.continuePlanning ?? false,
+      locationStatus: parsed.data.locationStatus ?? null,
     });
 
     try {
+      const incomingLocation = parsed.data.currentLocation
+        ? toLocationResult(parsed.data.currentLocation)
+        : null;
+      const locationStatus = parsed.data.locationStatus === "granted"
+        ? "resolved"
+        : parsed.data.locationStatus ?? null;
       const result = await aiChatService.chat(
         request.authenticatedSessionId!,
         request.authenticatedUser!.userId,
         parsed.data.message,
-        parsed.data.currentLocation ?? null,
+        incomingLocation,
+        {
+          continuePlanning: parsed.data.continuePlanning ?? false,
+          locationStatus,
+          currentLocationCapturedAt: parsed.data.currentLocation?.capturedAt ?? null,
+        },
       );
-      logDevelopment("completed", {
+      const traces = result.orchestration?.traces ?? [];
+      logDevelopment("completed", correlationId, {
         status: 200,
         previousTripIntent: result.previousTripIntent,
         extractedIntent: result.extraction,
+        currentLocationRequest: result.locationRequest,
+        currentLocationStatus: result.updatedState.currentLocationStatus,
+        pendingClarification: result.updatedState.pendingClarification,
+        storedLocations: result.updatedState.locations,
+        candidateSelection: result.extraction.candidateSelection,
+        resolvedCoordinates: result.updatedState.locations
+          .filter((location) => location.selected)
+          .map((location) => ({
+            field: location.field,
+            id: location.selected?.id,
+            latitude: location.selected?.latitude,
+            longitude: location.selected?.longitude,
+          })),
         updatedTripState: result.tripIntent,
         clarificationQuestion: result.clarificationQuestion,
+        reusedToolCalls: traces.filter((trace) => trace.reused).length,
+        newToolCalls: traces.filter((trace) => !trace.reused).length,
+        repeatedCallPrevention: traces.filter((trace) => trace.reused).map((trace) => trace.tool),
+        executionPlan: result.orchestration?.plan ?? null,
+        toolTraces: traces,
+        recoveryAttempts: traces.filter((trace) => !trace.result.success).length,
+        proposal: result.proposal,
+        failureReason: result.proposal || result.locationRequest || result.clarificationQuestion
+          ? null
+          : result.message,
         response: result.message,
         latencyMs: Math.round(performance.now() - startedAt),
         tokenUsage: result.usage,
-        executionPlan: result.orchestration?.plan ?? null,
-        toolTraces: result.orchestration?.traces ?? null,
-        proposal: result.proposal,
       });
       response.json({
         message: result.message,
@@ -72,12 +123,13 @@ aiRouter.post(
         tripIntent: result.tripIntent,
         clarificationQuestion: result.clarificationQuestion,
         proposal: result.proposal,
+        locationRequest: result.locationRequest,
       });
     } catch (error) {
       const timedOut = error instanceof AiServiceTimeoutError;
       const invalidOutput = error instanceof AiInvalidOutputError;
       const status = timedOut ? 504 : invalidOutput ? 502 : 503;
-      logDevelopment("failed", {
+      logDevelopment("failed", correlationId, {
         status,
         latencyMs: Math.round(performance.now() - startedAt),
         error: getAiErrorDiagnostic(error),
@@ -100,7 +152,7 @@ aiRouter.post("/proposals/:proposalId/confirm", requireTrustedOrigin, requireAut
   if (!params.success || !body.success) return void response.status(400).json({ error: "Invalid proposal confirmation" });
   try {
     const result = await proposalService.confirm(request.authenticatedSessionId!, request.authenticatedUser!.userId, params.data.proposalId, body.data.revision);
-    logDevelopment("confirmation", { proposalId: params.data.proposalId, revision: body.data.revision, created: result.created, tripId: result.trip.tripId });
+    logDevelopment("confirmation", createCorrelationId(), { proposalId: params.data.proposalId, revision: body.data.revision, created: result.created, tripId: result.trip.tripId });
     response.status(result.created ? 201 : 200).json({ trip: result.trip, proposalId: params.data.proposalId, revision: body.data.revision });
   } catch (error) {
     if (error instanceof ProposalNotFoundError) return void response.status(404).json({ error: "Pending proposal not found" });
@@ -116,7 +168,7 @@ aiRouter.post("/proposals/:proposalId/reject", requireTrustedOrigin, requireAuth
   if (!params.success || !body.success) return void response.status(400).json({ error: "Invalid proposal rejection" });
   try {
     proposalService.reject(request.authenticatedSessionId!, params.data.proposalId, body.data.revision);
-    logDevelopment("rejection", { proposalId: params.data.proposalId, revision: body.data.revision });
+    logDevelopment("rejection", createCorrelationId(), { proposalId: params.data.proposalId, revision: body.data.revision });
     response.status(204).end();
   } catch (error) {
     if (error instanceof ProposalNotFoundError) return void response.status(404).json({ error: "Pending proposal not found" });
