@@ -30,6 +30,14 @@ export const executionPlanStepSchema = z.object({
 export const executionPlanSchema = z.object({
   objective: z.enum(["propose_route", "search_nearby", "search_along_route", "resolve_locations"]),
   rationale: z.string().min(1).max(500),
+  clarificationRequired: z.boolean(),
+  selectionAuthority: z.enum([
+    "ask_user",
+    "proceed_explicit",
+    "proceed_delegated",
+    "proceed_criteria",
+    "proceed_along_route",
+  ]),
   steps: z.array(executionPlanStepSchema).min(1).max(8),
 });
 
@@ -95,7 +103,7 @@ export function validateExecutionPlan(
       }
     }
     if (step.tool === "search_nearby_places") {
-      if (!step.arguments.query || !step.arguments.proximityFrom || step.arguments.proximityFrom === "none") {
+      if ((!step.arguments.query && !step.arguments.category) || !step.arguments.proximityFrom || step.arguments.proximityFrom === "none") {
         issues.push({ stepId: step.id, message: "Nearby search requires a query and a verified proximity source." });
       }
     }
@@ -112,8 +120,16 @@ export function validateExecutionPlan(
     }
   }
 
-  if (plan.objective === "propose_route" && !plan.steps.some((step) => step.tool === "compute_route")) {
+  if (
+    plan.objective === "propose_route" &&
+    !plan.clarificationRequired &&
+    plan.selectionAuthority !== "ask_user" &&
+    !plan.steps.some((step) => step.tool === "compute_route")
+  ) {
     issues.push({ stepId: null, message: "A route proposal plan must include compute_route." });
+  }
+  if (plan.clarificationRequired && plan.selectionAuthority !== "ask_user") {
+    issues.push({ stepId: null, message: "A clarification plan must leave selection to the user." });
   }
   if (
     plan.objective === "search_along_route" &&

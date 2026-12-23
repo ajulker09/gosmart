@@ -406,15 +406,26 @@ export function clarificationForCandidates(
   field: LocationField,
   query: string,
   candidates: StoredCandidate[],
+  options: { offerClosest?: boolean; unresolved?: boolean } = {},
 ): string {
-  const label = field === "origin" ? "starting point" : field === "destination" ? "destination" : "stop";
+  const label = field === "origin" ? "starting point" : field === "destination" ? "place" : "stop";
+  const place = query.trim().replace(/^(the|a|an)\s+/i, "") || label;
   const lines = candidates
     .slice(0, 5)
-    .map((candidate) => `${candidate.rank}. ${candidate.location.name ?? candidate.location.label} — ${candidate.location.label}`);
-  if (candidates.length === 1) {
-    return `I found one possible ${label} for "${query}". Is this the one you meant?\n${lines.join("\n")}`;
+    .map((candidate) => {
+      const name = candidate.location.name ?? candidate.location.label;
+      return name === candidate.location.label
+        ? `${candidate.rank}. ${name}`
+        : `${candidate.rank}. ${name} — ${candidate.location.label}`;
+    });
+  const closestOffer = options.offerClosest === false ? "" : " I can also choose the closest one.";
+  if (options.unresolved) {
+    return `I still need you to pick a ${place}, or tell me to choose one.${closestOffer}\n${lines.join("\n")}`;
   }
-  return `I found more than one ${label} for "${query}". Which should I use?\n${lines.join("\n")}`;
+  if (candidates.length === 1) {
+    return `I found one possible ${place}. Is this the one you meant?\n${lines.join("\n")}`;
+  }
+  return `Which ${place} would you prefer?${closestOffer}\n${lines.join("\n")}`;
 }
 
 export function displayName(location: LocationResult): string {

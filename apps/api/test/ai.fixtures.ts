@@ -20,6 +20,8 @@ export function extractedIntent(
     answersPendingClarification: false,
     candidateSelection: null,
     placeSearch: null,
+    locationResolutions: [],
+    clarificationNeeded: false,
     ...overrides,
   };
 }
@@ -133,9 +135,25 @@ export function conventionalPlan(
     dependsOn: steps.map((step) => step.id),
     arguments: { ...emptyArgs(), includeWaypoints: intent.waypoints.length > 0 || placeSearch?.role === "waypoint" },
   });
+  const alongRoute = placeSearch?.role === "waypoint";
+  const nearbyDestination = placeSearch?.role === "destination";
+  const nearbyAuthorized = nearbyDestination && extraction.locationResolutions.some((item) =>
+    item.field === "destination" && (
+      item.kind === "delegated" ||
+      (item.kind === "selection_criteria" && item.criteria !== "cheapest" && item.criteria !== "highest_rated")
+    ),
+  );
   return {
-    objective: placeSearch?.role === "waypoint" ? "search_along_route" : placeSearch?.role === "destination" ? "search_nearby" : "propose_route",
+    objective: alongRoute ? "search_along_route" : nearbyDestination ? "search_nearby" : "propose_route",
     rationale: "Resolve the current trip and calculate a verified route.",
+    clarificationRequired: nearbyDestination && !nearbyAuthorized,
+    selectionAuthority: alongRoute
+      ? "proceed_along_route"
+      : nearbyAuthorized
+        ? extraction.locationResolutions.some((item) => item.kind === "delegated") ? "proceed_delegated" : "proceed_criteria"
+        : nearbyDestination
+          ? "ask_user"
+          : "proceed_explicit",
     steps,
   };
 }

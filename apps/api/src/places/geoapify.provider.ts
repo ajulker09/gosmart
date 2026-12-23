@@ -113,7 +113,7 @@ export class GeoapifyProvider implements PlaceProvider {
     if (category && options.proximity) {
       try {
         const places = await this.placesSearch(category, options, radiusMeters);
-        if (places.length > 0) return places.slice(0, options.limit);
+        if (places.length > 0) return localPlaceCandidates(places, options.proximity, radiusMeters, options.limit);
       } catch (error) {
         if (!(error instanceof PlaceProviderUnavailableError) && !(error instanceof PlaceProviderTimeoutError)) {
           throw error;
@@ -121,12 +121,16 @@ export class GeoapifyProvider implements PlaceProvider {
       }
     }
 
-    const searched = await this.forwardGeocode(query, options);
-    const candidates = searched.length > 0 ? searched : await this.autocomplete(query, options);
+    const searched = options.proximity
+      ? await this.autocomplete(query, options)
+      : await this.forwardGeocode(query, options);
+    const candidates = searched.length > 0
+      ? searched
+      : options.proximity
+        ? await this.forwardGeocode(query, options)
+        : await this.autocomplete(query, options);
     if (!options.proximity) return candidates.slice(0, options.limit);
-    return candidates
-      .filter((candidate) => distanceMeters(options.proximity!, candidate) <= radiusMeters)
-      .slice(0, options.limit);
+    return localPlaceCandidates(candidates, options.proximity, radiusMeters, options.limit);
   }
 
   private search(path: string, query: string, options: SearchOptions) {
@@ -219,6 +223,20 @@ export class GeoapifyProvider implements PlaceProvider {
       throw new PlaceProviderUnavailableError();
     }
   }
+}
+
+const ADMINISTRATIVE_RESULT_TYPES = new Set(["city", "county", "state", "country", "suburb", "postcode"]);
+
+function localPlaceCandidates(
+  candidates: LocationResult[],
+  proximity: { latitude: number; longitude: number },
+  radiusMeters: number,
+  limit: number,
+): LocationResult[] {
+  return candidates
+    .filter((candidate) => !ADMINISTRATIVE_RESULT_TYPES.has(candidate.resultType))
+    .filter((candidate) => distanceMeters(proximity, candidate) <= radiusMeters)
+    .slice(0, limit);
 }
 
 function distanceMeters(

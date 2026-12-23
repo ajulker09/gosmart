@@ -182,6 +182,31 @@ export function applyIntentExtraction(
     }
   }
 
+  const destinationResolution = extraction.locationResolutions.find((item) => item.field === "destination");
+  if (extraction.destinationChange.operation === "clear") {
+    updated.destinationSelection = null;
+  } else if (destinationResolution) {
+    updated.destinationSelection = {
+      kind: destinationResolution.kind,
+      criteria: destinationResolution.criteria,
+    };
+  } else if (extraction.destinationChange.operation === "set") {
+    updated.destinationSelection = null;
+  }
+
+  updated.waypointSelections = updated.waypoints.map((_, index) => {
+    const extracted = extraction.locationResolutions.find(
+      (item) => item.field === "waypoint" && item.waypointIndex === index,
+    );
+    if (extracted) return { kind: extracted.kind, criteria: extracted.criteria };
+    return updated.waypointSelections[index] ?? (
+      extraction.placeSearch?.role === "waypoint" &&
+      updated.waypoints[index]?.location.text === extraction.placeSearch.query
+        ? { kind: "selection_criteria" as const, criteria: "along_route" as const }
+        : null
+    );
+  });
+
   for (const change of extraction.preferenceChanges) {
     const preference = change.value === null || change.strength === null
       ? null

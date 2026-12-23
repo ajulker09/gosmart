@@ -7,6 +7,8 @@ import {
   type ExecutionPlan,
 } from "./execution-plan.js";
 import { executeValidatedPlan, type PlanFailure } from "./plan-executor.js";
+import { clarificationForCandidates } from "./location-resolution.js";
+import { planRequiresClarification, selectionDecision } from "./clarification-policy.js";
 import {
   displayName,
   resolvedFromCandidate,
@@ -195,7 +197,7 @@ export class AgentOrchestrator {
     }
 
     if (!request.tripIntent.destination && request.extraction.placeSearch?.role !== "destination" && !inferPlaceSearch(request.tripIntent)) {
-      const question = "Where would you like to go?";
+      const question = request.extraction.clarificationQuestion ?? "Where would you like to go?";
       pendingClarification = pending("missing_destination", "destination", question, pendingClarification);
       return resultFromState(runtime, {
         proposal: null,
@@ -261,39 +263,45 @@ export class AgentOrchestrator {
       if (executed.clarification) {
         const kind = executed.clarification.status === "not_found" ? "location_not_found" : "location_choice";
         pendingClarification = pending(kind, executed.clarification.field, executed.clarification.question, pendingClarification);
-        if (pendingClarification.askedCount >= 2) {
-          const stored = findLocation(locations, executed.clarification.field);
-          const chosen = stored?.candidates[0];
-          if (chosen) {
-            locations = upsertLocation(
-              locations,
-              resolvedFromCandidate(executed.clarification.field, stored?.query ?? "", chosen, stored?.candidates ?? []),
-            );
-            lastAssumptions.push(`I'll use ${displayName(chosen.location)}.`);
-            pendingClarification = null;
-          } else {
-            return resultFromState(runtime, {
-              proposal: null,
-              clarificationQuestion: executed.clarification.question,
-              explanation: executed.clarification.question,
-              usage,
-              locationRequest: null,
-              locations,
-              pendingClarification,
-              currentLocation,
-              currentLocationStatus,
-              currentLocationCapturedAt,
-              lastClarificationKey: pendingClarification.key,
-              assumptions: lastAssumptions,
-              llmPlan: planned.plan,
-              replanAttempts,
-            });
-          }
-        } else {
+        return resultFromState(runtime, {
+          proposal: null,
+          clarificationQuestion: executed.clarification.question,
+          explanation: executed.clarification.question,
+          usage,
+          locationRequest: null,
+          locations,
+          pendingClarification,
+          currentLocation,
+          currentLocationStatus,
+          currentLocationCapturedAt,
+          lastClarificationKey: pendingClarification.key,
+          assumptions: lastAssumptions,
+          llmPlan: planned.plan,
+          replanAttempts,
+        });
+      }
+
+      const unresolvedField = (["destination", ...request.tripIntent.waypoints.map((_, index) => `waypoint:${index}` as const)] as const)
+        .find((field) => {
+          const stored = findLocation(locations, field);
+          const decision = selectionDecision(request.extraction, request.tripIntent, field);
+          return Boolean(stored && stored.status !== "resolved" && stored.candidates.length > 0 && decision.ask);
+        });
+      if (
+        unresolvedField ||
+        ((planned.plan.clarificationRequired || planned.plan.selectionAuthority === "ask_user" ||
+          planRequiresClarification(request.extraction, request.tripIntent)) &&
+          !selectionDecision(request.extraction, request.tripIntent, "destination").authorized)
+      ) {
+        const field = unresolvedField ?? "destination";
+        const stored = findLocation(locations, field);
+        if (stored && stored.candidates.length > 0 && stored.status !== "resolved") {
+          const question = clarificationForCandidates(field, stored.query, stored.candidates, { offerClosest: true });
+          pendingClarification = pending("location_choice", field, question, pendingClarification);
           return resultFromState(runtime, {
             proposal: null,
-            clarificationQuestion: executed.clarification.question,
-            explanation: executed.clarification.question,
+            clarificationQuestion: question,
+            explanation: question,
             usage,
             locationRequest: null,
             locations,
@@ -307,8 +315,27 @@ export class AgentOrchestrator {
             replanAttempts,
           });
         }
-        failures = [];
-        continue;
+        if (!findLocation(locations, "destination")?.selected) {
+          const question = request.extraction.clarificationQuestion ??
+            "Do you have a specific place in mind, or should I find one nearby?";
+          pendingClarification = pending("location_choice", "destination", question, pendingClarification);
+          return resultFromState(runtime, {
+            proposal: null,
+            clarificationQuestion: question,
+            explanation: question,
+            usage,
+            locationRequest: null,
+            locations,
+            pendingClarification,
+            currentLocation,
+            currentLocationStatus,
+            currentLocationCapturedAt,
+            lastClarificationKey: pendingClarification.key,
+            assumptions: lastAssumptions,
+            llmPlan: planned.plan,
+            replanAttempts,
+          });
+        }
       }
 
       const origin = findLocation(locations, "origin")?.selected ?? null;

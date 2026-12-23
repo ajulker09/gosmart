@@ -45,6 +45,13 @@ export interface AiChatResult {
 type ExtractIntent = (request: Parameters<typeof aiService.extractIntent>[0]) =>
   Promise<IntentExtractionResult>;
 
+function sameLocationQuery(stored: string, next: string | null | undefined): boolean {
+  if (!next) return false;
+  const left = stored.trim().toLocaleLowerCase();
+  const right = next.trim().toLocaleLowerCase();
+  return Boolean(left) && Boolean(right) && (left === right || left.includes(right) || right.includes(left));
+}
+
 function invalidateLocations(
   previous: ReturnType<ConversationStore["get"]>,
   nextIntent: StructuredTripIntent,
@@ -53,17 +60,17 @@ function invalidateLocations(
   if (startsNewTrip) return [];
   const kept = previous.locations.filter((location) => {
     if (location.field === "origin") {
-      return nextIntent.origin?.text === location.query ||
+      return sameLocationQuery(location.query, nextIntent.origin?.text) ||
         (location.selected?.resultType === "gps" && (!nextIntent.origin || isCurrentLocationQuery(nextIntent.origin.text)));
     }
     if (location.field === "destination") {
-      return nextIntent.destination?.text === location.query;
+      return sameLocationQuery(location.query, nextIntent.destination?.text);
     }
     return false;
   });
   const unusedWaypoints = previous.locations.filter((location) => location.field.startsWith("waypoint:"));
   nextIntent.waypoints.forEach((waypoint, index) => {
-    const matchIndex = unusedWaypoints.findIndex((location) => location.query === waypoint.location.text);
+    const matchIndex = unusedWaypoints.findIndex((location) => sameLocationQuery(location.query, waypoint.location.text));
     if (matchIndex < 0) return;
     const [matched] = unusedWaypoints.splice(matchIndex, 1);
     if (matched) kept.push({ ...matched, field: `waypoint:${index}` });
@@ -218,7 +225,12 @@ export class AiChatService {
           currentLocationCapturedAt: options.currentLocationCapturedAt ?? null,
           locationStatus: options.locationStatus ?? (currentLocation ? "resolved" : null),
         });
-        proposal = orchestration.proposal ?? (extraction.startsNewTrip ? null : previous.proposal);
+        const tripChanged = JSON.stringify(update.tripIntent) !== JSON.stringify(previous.tripIntent);
+        proposal = orchestration.proposal ?? (
+          extraction.startsNewTrip || orchestration.clarificationQuestion || tripChanged
+            ? null
+            : previous.proposal
+        );
         locationRequest = orchestration.locationRequest;
         clarificationQuestion = orchestration.clarificationQuestion;
         locations = orchestration.locations;

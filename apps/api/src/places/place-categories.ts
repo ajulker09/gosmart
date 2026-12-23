@@ -8,6 +8,8 @@ const CATEGORY_PATTERNS: Array<{ pattern: RegExp; category: string }> = [
   { pattern: /\b(airport)\b/i, category: "airport" },
   { pattern: /\b(pharmacy|drugstore|chemist)\b/i, category: "healthcare.pharmacy" },
   { pattern: /\b(parking|car park)\b/i, category: "parking" },
+  { pattern: /\b(shopping mall|shopping centre|shopping center|mall)\b/i, category: "commercial.shopping_mall" },
+  { pattern: /\b(bakery|bakeries)\b/i, category: "commercial.food_and_drink.bakery" },
 ];
 
 export function categoryForQuery(query: string): string | null {

@@ -1,7 +1,10 @@
 import type { ComputedRoute, LocationResult } from "@gosmart/shared";
 import type { IntentExtraction, StructuredTripIntent } from "./ai.schemas.js";
 import type { ExecutionPlanStep, ValidatedExecutionPlan } from "./execution-plan.js";
+import { selectionDecision } from "./clarification-policy.js";
 import {
+  clarificationForCandidates,
+  dedupeCandidates,
   displayName,
   pickDelegatedCandidate,
   rankCandidates,
@@ -9,6 +12,7 @@ import {
   type LocationField,
   type PendingClarification,
   type ResolvedLocation,
+  type StoredCandidate,
 } from "./location-resolution.js";
 import {
   MAX_ALONG_ROUTE_EVALUATIONS,
@@ -155,7 +159,7 @@ async function executeGeocodeStep(
   const reused = reuseNamedLocation(
     field,
     query,
-    previous && previous.query === query ? previous : undefined,
+    previous && (previous.query === query || previous.status === "ambiguous") ? previous : undefined,
     options.extraction,
     options.message,
     options.pendingClarification,
@@ -180,6 +184,7 @@ async function executeGeocodeStep(
   });
   if (!recordToolResult(step, result, state)) return;
 
+  const decision = selectionDecision(options.extraction, options.intent, field);
   const interpreted = finishGeocode(
     field,
     query,
@@ -188,6 +193,7 @@ async function executeGeocodeStep(
     geographicContext(state.locations, options.currentLocation, field),
     options.pendingClarification,
     field === "origin" ? options.intent.destination?.text ?? null : options.intent.origin?.text ?? null,
+    { allowAutoSelect: field === "origin" ? true : decision.authorized, offerClosest: true },
   );
   state.locations = upsertLocation(state.locations, interpreted.location);
   if (interpreted.assumption) state.assumptions.push(interpreted.assumption);
@@ -197,15 +203,101 @@ async function executeGeocodeStep(
   state.completedStepIds.push(step.id);
 }
 
+function nearbyField(
+  step: ExecutionPlanStep,
+  intent: StructuredTripIntent,
+  extraction: IntentExtraction,
+): { field: LocationField; role: "destination" | "waypoint" } {
+  const searchText = step.arguments.query ?? step.arguments.category ?? "";
+  const destinationSearch = step.arguments.field === "destination" ||
+    extraction.placeSearch?.role === "destination" ||
+    Boolean(
+      intent.destination &&
+      step.arguments.searchMode !== "along_route" &&
+      (intent.destination.text === searchText ||
+        intent.destination.text.includes(searchText) ||
+        searchText.includes(intent.destination.text)),
+    );
+  if (destinationSearch && step.arguments.searchMode !== "along_route") {
+    return { field: "destination", role: "destination" };
+  }
+  const field: LocationField = `waypoint:${Math.max(0, intent.waypoints.findIndex((waypoint) => waypoint.location.text === searchText))}`;
+  return { field, role: "waypoint" };
+}
+
+async function chooseAuthorizedCandidate(
+  ranked: StoredCandidate[],
+  criteria: "nearest" | "fastest" | "cheapest" | "highest_rated" | "along_route" | "other" | null,
+  options: { runtime: ToolRuntime; intent: StructuredTripIntent },
+  state: PlanExecutionState,
+  origin: LocationResult | null,
+): Promise<StoredCandidate | null> {
+  if (ranked.length === 0) return null;
+  if (criteria === "fastest" && origin) {
+    let best: { candidate: StoredCandidate; duration: number } | null = null;
+    for (const candidate of ranked.slice(0, MAX_ALONG_ROUTE_EVALUATIONS)) {
+      const evaluated = await executeTool(options.runtime, "compute_route", {
+        origin: { latitude: origin.latitude, longitude: origin.longitude },
+        destination: { latitude: candidate.location.latitude, longitude: candidate.location.longitude },
+        waypoints: [],
+      });
+      const route = asRoute(evaluated);
+      if (!route) continue;
+      if (!best || route.durationSeconds < best.duration) {
+        best = { candidate, duration: route.durationSeconds };
+      }
+    }
+    if (best) return best.candidate;
+  }
+  return pickDelegatedCandidate(ranked, criteria === "nearest" || criteria === "fastest" ? "closest" : "delegate");
+}
+
 async function executeNearbyStep(
   step: ExecutionPlanStep,
   options: {
     runtime: ToolRuntime;
     intent: StructuredTripIntent;
+    extraction: IntentExtraction;
+    message: string;
     currentLocation: LocationResult | null;
+    pendingClarification: PendingClarification | null;
   },
   state: PlanExecutionState,
 ): Promise<void> {
+  const { field, role } = nearbyField(step, options.intent, options.extraction);
+  const previous = findLocation(state.locations, field);
+  const searchQuery = step.arguments.query ?? step.arguments.category ?? "";
+  const query = queryForField(options.intent, field, searchQuery);
+  if (previous?.status === "resolved" && (previous.query === query || previous.query === searchQuery)) {
+    state.completedStepIds.push(step.id);
+    return;
+  }
+  const reused = reuseNamedLocation(
+    field,
+    query,
+    previous && (
+      previous.query === query ||
+      previous.query === searchQuery ||
+      previous.status === "ambiguous" ||
+      options.pendingClarification?.field === field
+    )
+      ? previous
+      : undefined,
+    options.extraction,
+    options.message,
+    options.pendingClarification,
+  );
+  if (reused) {
+    state.locations = upsertLocation(state.locations, reused.location);
+    if (reused.assumption) state.assumptions.push(reused.assumption);
+    if (reused.clarification) {
+      state.clarification = { field, question: reused.clarification, status: reused.location.status };
+    } else {
+      state.completedStepIds.push(step.id);
+    }
+    return;
+  }
+
   const samples = step.arguments.proximityFrom === "route_sample" && state.route
     ? sampleRoutePoints(state.route, 3)
     : [coordinateFor(step.arguments.proximityFrom, state.locations, options.currentLocation, state.route)].filter(
@@ -225,7 +317,7 @@ async function executeNearbyStep(
   const unique = new Map<string, LocationResult>();
   for (const sample of samples) {
     const result = await executeTool(options.runtime, "search_nearby_places", {
-      query: step.arguments.query,
+      query: searchQuery,
       latitude: sample.latitude,
       longitude: sample.longitude,
       limit: step.arguments.limit ?? 5,
@@ -233,23 +325,50 @@ async function executeNearbyStep(
     if (!recordToolResult(step, result, state)) return;
     for (const candidate of asCandidates(result)) unique.set(candidate.id, candidate);
   }
-  state.nearby = [...unique.values()];
+  state.nearby = dedupeCandidates([...unique.values()]).filter((candidate) =>
+    candidate.resultType !== "city" &&
+    candidate.resultType !== "county" &&
+    candidate.resultType !== "state" &&
+    candidate.resultType !== "country" &&
+    candidate.resultType !== "suburb",
+  );
   const origin = findLocation(state.locations, "origin")?.selected ?? options.currentLocation;
-  const ranked = rankCandidates(step.arguments.query ?? "", state.nearby, origin);
+  const ranked = rankCandidates(searchQuery, state.nearby, origin);
   if (ranked.length === 0) {
     state.failures.push({
       stepId: step.id,
       tool: step.tool,
       code: "not_found",
-      message: `No verified places matched "${step.arguments.query}".`,
+      message: `No verified places matched "${searchQuery}".`,
       retryable: true,
     });
     return;
   }
 
-  let chosen = pickDelegatedCandidate(ranked, "closest");
+  const decision = selectionDecision(options.extraction, options.intent, field);
+  const alongRoute = step.arguments.searchMode === "along_route";
+  const authorized = alongRoute || decision.authorized;
+  if (!authorized) {
+    const repeated = options.pendingClarification?.field === field && options.pendingClarification.askedCount >= 1;
+    const question = clarificationForCandidates(field, query, ranked, {
+      offerClosest: true,
+      unresolved: repeated,
+    });
+    state.locations = upsertLocation(state.locations, {
+      field,
+      query,
+      status: "ambiguous",
+      candidates: ranked,
+      selectedCandidateId: null,
+      selected: null,
+    });
+    state.clarification = { field, question, status: "ambiguous" };
+    return;
+  }
+
+  let chosen = await chooseAuthorizedCandidate(ranked, decision.criteria, options, state, origin);
   const destination = findLocation(state.locations, "destination")?.selected ?? null;
-  if (step.arguments.searchMode === "along_route" && origin && destination && state.route) {
+  if (alongRoute && origin && destination && state.route) {
     let best: { location: LocationResult; extra: number } | null = null;
     for (const candidate of ranked.slice(0, MAX_ALONG_ROUTE_EVALUATIONS)) {
       const evaluated = await executeTool(options.runtime, "compute_route", {
@@ -275,22 +394,15 @@ async function executeNearbyStep(
       stepId: step.id,
       tool: step.tool,
       code: "not_found",
-      message: `No suitable ${step.arguments.query} was verified.`,
+      message: `No suitable ${searchQuery} was verified.`,
       retryable: true,
     });
     return;
   }
 
-  const role = options.intent.destination && step.arguments.searchMode !== "along_route" &&
-    options.intent.destination.text === step.arguments.query
-    ? "destination"
-    : "waypoint";
-  const field: LocationField = role === "destination"
-    ? "destination"
-    : `waypoint:${Math.max(0, options.intent.waypoints.findIndex((waypoint) => waypoint.location.text === step.arguments.query))}`;
   state.locations = upsertLocation(
     state.locations,
-    resolvedFromCandidate(field, step.arguments.query ?? chosen.location.label, chosen, ranked),
+    resolvedFromCandidate(field, query, chosen, ranked),
   );
   state.assumptions.push(
     role === "destination"

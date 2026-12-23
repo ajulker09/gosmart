@@ -12,6 +12,7 @@ import type {
   CurrentLocationStatus,
 } from "./conversation.store.js";
 import {
+  areNearDuplicates,
   clarificationForCandidates,
   dedupeCandidates,
   displayName,
@@ -515,6 +516,7 @@ export function finishGeocode(
   geography: GeographicContext,
   pendingClarification: PendingClarification | null,
   counterpartQuery: string | null,
+  options: { allowAutoSelect?: boolean; offerClosest?: boolean } = {},
 ): { location: ResolvedLocation; assumption: string | null; clarification: string | null } {
   const unique = filterRelevantCandidates(query, dedupeCandidates(candidates));
   const rankedGeography = rankingGeography(query, counterpartQuery, unique, geography);
@@ -534,7 +536,27 @@ export function finishGeocode(
       clarification: `I couldn't find "${query}". Could you try a more specific name or address?`,
     };
   }
-  if (shouldAutoSelect(ranked, query)) {
+  const allowAutoSelect = options.allowAutoSelect !== false;
+  const insignificant = ranked.length > 1 && ranked.every((candidate) =>
+    areNearDuplicates(ranked[0]!.location, candidate.location),
+  );
+  const sameNameBranches = ranked.length > 1 && ranked.every((candidate) =>
+    (candidate.location.name ?? candidate.location.label) === (ranked[0]!.location.name ?? ranked[0]!.location.label),
+  );
+  const clusteredBranches = ranked.every((candidate) =>
+    distanceMeters(ranked[0]!.location, candidate.location) <= 800,
+  );
+  const localMatches = rankedGeography.city
+    ? ranked.filter((candidate) => candidate.location.city && candidate.location.city.toLocaleLowerCase() === rankedGeography.city!.toLocaleLowerCase())
+    : [];
+  if (allowAutoSelect && localMatches.length === 1 && queryCoverage(query, localMatches[0]!.location) >= 0.75) {
+    return {
+      location: resolvedFromCandidate(field, query, localMatches[0]!, ranked),
+      assumption: ranked.length > 1 ? `I'll use ${displayName(localMatches[0]!.location)}.` : null,
+      clarification: null,
+    };
+  }
+  if (allowAutoSelect && !(sameNameBranches && !clusteredBranches) && shouldAutoSelect(ranked, query)) {
     const chosen = ranked[0]!;
     return {
       location: resolvedFromCandidate(field, query, chosen, ranked),
@@ -542,8 +564,30 @@ export function finishGeocode(
       clarification: null,
     };
   }
-  const question = clarificationForCandidates(field, query, ranked);
-  if (pendingClarification?.key === `location_choice:${field}:${question}` && pendingClarification.askedCount >= 1) {
+  if (!allowAutoSelect && ranked.length === 1 && queryCoverage(query, ranked[0]!.location) >= 0.75 && unmatchedNameTokens(query, ranked[0]!.location).length === 0) {
+    return {
+      location: resolvedFromCandidate(field, query, ranked[0]!, ranked),
+      assumption: null,
+      clarification: null,
+    };
+  }
+  if (!allowAutoSelect && insignificant) {
+    return {
+      location: resolvedFromCandidate(field, query, ranked[0]!, ranked),
+      assumption: `I'll use ${displayName(ranked[0]!.location)}.`,
+      clarification: null,
+    };
+  }
+  const repeated = Boolean(
+    pendingClarification?.field === field &&
+    pendingClarification.kind === "location_choice" &&
+    pendingClarification.askedCount >= 1,
+  );
+  const question = clarificationForCandidates(field, query, ranked, {
+    offerClosest: options.offerClosest !== false,
+    unresolved: repeated && !allowAutoSelect,
+  });
+  if (allowAutoSelect && pendingClarification?.key === `location_choice:${field}:${question}` && pendingClarification.askedCount >= 1) {
     const chosen = ranked[0]!;
     if (queryCoverage(query, chosen.location) === 0 && ranked.length === 1) {
       return {

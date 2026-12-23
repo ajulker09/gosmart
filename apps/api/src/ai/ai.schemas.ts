@@ -74,6 +74,36 @@ export const placeSearchSchema = z.object({
   role: z.enum(["destination", "waypoint"]),
 });
 
+export const locationResolutionKindSchema = z.enum([
+  "explicit",
+  "ambiguous",
+  "unspecified_preference",
+  "delegated",
+  "selection_criteria",
+  "clarification_response",
+]);
+
+export const selectionCriteriaSchema = z.enum([
+  "nearest",
+  "fastest",
+  "cheapest",
+  "highest_rated",
+  "along_route",
+  "other",
+]);
+
+export const locationResolutionSchema = z.object({
+  field: z.enum(["origin", "destination", "waypoint"]),
+  kind: locationResolutionKindSchema,
+  criteria: selectionCriteriaSchema.nullable(),
+  waypointIndex: z.number().int().min(0).max(9).nullable(),
+});
+
+export const storedLocationSelectionSchema = z.object({
+  kind: locationResolutionKindSchema,
+  criteria: selectionCriteriaSchema.nullable(),
+});
+
 export const intentExtractionSchema = z.object({
   intent: userIntentSchema,
   startsNewTrip: z.boolean(),
@@ -89,6 +119,8 @@ export const intentExtractionSchema = z.object({
   answersPendingClarification: z.boolean(),
   candidateSelection: candidateSelectionSchema.nullable(),
   placeSearch: placeSearchSchema.nullable(),
+  locationResolutions: z.array(locationResolutionSchema).max(12),
+  clarificationNeeded: z.boolean(),
 });
 
 export const tripPreferenceSchema = z.object({
@@ -108,6 +140,8 @@ export const structuredTripIntentSchema = z.object({
   routePreferences: z.array(tripPreferenceSchema).max(20),
   otherPreferences: z.array(tripPreferenceSchema).max(20),
   missingOrAmbiguous: z.array(tripIssueSchema).max(20),
+  destinationSelection: storedLocationSelectionSchema.nullable(),
+  waypointSelections: z.array(storedLocationSelectionSchema.nullable()).max(10),
 });
 
 export type UserIntent = z.infer<typeof userIntentSchema>;
@@ -117,6 +151,10 @@ export type TripIssue = z.infer<typeof tripIssueSchema>;
 export type TripPreference = z.infer<typeof tripPreferenceSchema>;
 export type CandidateSelection = z.infer<typeof candidateSelectionSchema>;
 export type PlaceSearch = z.infer<typeof placeSearchSchema>;
+export type LocationResolution = z.infer<typeof locationResolutionSchema>;
+export type StoredLocationSelection = z.infer<typeof storedLocationSelectionSchema>;
+export type LocationResolutionKind = z.infer<typeof locationResolutionKindSchema>;
+export type SelectionCriteria = z.infer<typeof selectionCriteriaSchema>;
 
 export function createEmptyTripIntent(): StructuredTripIntent {
   return {
@@ -130,5 +168,7 @@ export function createEmptyTripIntent(): StructuredTripIntent {
     routePreferences: [],
     otherPreferences: [],
     missingOrAmbiguous: [],
+    destinationSelection: null,
+    waypointSelections: [],
   };
 }

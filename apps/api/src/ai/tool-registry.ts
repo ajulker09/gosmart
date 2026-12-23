@@ -56,7 +56,7 @@ const definitions = {
       };
       const geocoded = await geoapifyProvider.forwardGeocode(input.query, options);
       let extras: typeof geocoded = [];
-      if (geocoded.length < input.limit) {
+      if (geocoded.length < input.limit || input.proximity) {
         try {
           extras = await geoapifyProvider.autocomplete(input.query, options);
         } catch {

@@ -51,6 +51,8 @@ describe("LLM-directed orchestrator", () => {
     const destinationFirst: ExecutionPlan = {
       objective: "propose_route",
       rationale: "Resolve the destination before the origin, then route.",
+      clarificationRequired: false,
+      selectionAuthority: "proceed_explicit",
       steps: [
         {
           id: "dest",
