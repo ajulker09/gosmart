@@ -187,3 +187,27 @@ Search, directions, route rendering, and planning controls remain outside this s
 **Decision:** Return JSON errors for unmatched `/api` routes, malformed or oversized request bodies, and unhandled failures. Return a generic message for unexpected errors and log only a fixed failure description. Catch failures in the trip-list handler and return a generic unavailable response.
 
 **Rationale:** Express otherwise returns HTML error pages that can include stack traces, source paths, and database details. Consistent JSON responses keep internal implementation details out of client responses.
+
+## 024 — Stateless OpenAI chat acknowledgements
+
+**Status:** Accepted
+
+**Decision:** Send each authenticated AI Chat submission as an independent request from Express to OpenAI's Responses API. Configure the API key, model, and provider timeout through server-only environment variables. Keep only the messages currently rendered by the mounted frontend panel; do not send prior messages to the model or persist them. Log message content and model output only in local development.
+
+**Rationale:** A stateless acknowledgement proves the complete frontend-to-model communication path without prematurely adding intent extraction, memory, persistence, tools, agents, or route planning. Server ownership keeps credentials out of browser code, while bounded inputs, trusted-origin checks, explicit timeouts, safe errors, and development-only content logging keep the initial integration narrow and predictable.
+
+## 025 — Structured intent changes with bounded session memory
+
+**Status:** Accepted
+
+**Decision:** Use OpenAI Structured Outputs with a strict Zod schema to extract explicit trip-intent changes and a concise assistant response. Apply those changes through a deterministic reducer rather than accepting a model-authored replacement state. Keep at most six user/assistant turns and one structured trip intent in memory per authentication session, expire idle entries after 30 minutes, cap the process at 500 sessions, and serialize concurrent messages within each session. Do not use the existing `PlanningSession` database model in this stage.
+
+**Rationale:** A change-set schema makes additions, removals, replacements, and constraint updates explicit while application code remains responsible for preserving established state. Authentication-session keys prevent context from crossing user sessions. Bounded process memory meets the current non-persistence requirement and avoids introducing cleanup jobs or database lifecycle rules before they are requested. Process restarts intentionally clear all conversation context; database persistence remains deferred.
+
+## 026 — Allowlisted agent tools and application-owned confirmation
+
+**Status:** Accepted
+
+**Decision:** Expose only named, Zod-validated GoSmart services through a server-side tool registry. Let OpenAI request read-only planning tools through the Responses API, but keep execution, authorization, timeouts, call limits, repeated-failure detection, and result validation in TypeScript. Store one expiring proposal in authentication-session memory. Exclude `save_trip` from model-visible tools and permit it only from the authenticated confirmation endpoint with a matching proposal identifier and revision.
+
+**Rationale:** Function calling lets the model adapt a plan to verified provider results without granting it network, database, or code-execution authority. Recomputing the final route and resolving selected provider IDs in application code prevents fabricated proposal data. Database uniqueness on `(userId, confirmationKey)` makes repeated confirmations idempotent, while session ownership, expiry, and revision checks reject unauthorized or stale writes.

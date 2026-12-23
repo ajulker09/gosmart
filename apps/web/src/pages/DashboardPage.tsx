@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ComputedRoute, LocationResult, SavedTrip, TripStatus, TripStopInput } from "@gosmart/shared";
+import type { ComputedRoute, LocationResult, SavedTrip, TripProposal, TripStatus, TripStopInput } from "@gosmart/shared";
 import { reverseGeocode } from "../api/places";
 import { computeRoute } from "../api/routes";
 import { MapView } from "../components/map/MapView";
@@ -288,6 +288,18 @@ export function DashboardPage() {
     };
   }
 
+  function handleAiProposal(proposal: TripProposal | null) {
+    if (!proposal) return;
+    navigation.stop();
+    setOrigin(proposal.origin);
+    setDestination(proposal.destination);
+    setWaypoints(proposal.waypoints.map((location, index) => ({ id: `ai-waypoint-${proposal.revision}-${index}`, location })));
+    setRoute(proposal.route);
+    rememberSavedTrip(null);
+    setRouteError(null);
+    setRouteStatus("idle");
+  }
+
   async function handleSaveTrip() {
     if (!route || !origin || !destination || waypoints.some(({ location }) => !location)) return;
     if (savedTripRef.current) return;
@@ -433,7 +445,11 @@ export function DashboardPage() {
               hidden={activeTab !== "chat"}
               className="h-full"
             >
-              <AiChatPanel />
+              <AiChatPanel
+                currentLocation={origin}
+                onProposalChange={handleAiProposal}
+                onTripConfirmed={(trip) => rememberSavedTrip(trip)}
+              />
             </div>
             <div
               id="directions-panel"
