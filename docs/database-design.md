@@ -102,7 +102,7 @@ erDiagram
 - **User:** Registered account identity. `userId` is the primary key; `email` is unique and limited to 254 characters. Only a password hash is stored.
 - **Session:** Authentication session. `sessionId` is the primary key; `userId` is a unique foreign key and `tokenHash` is unique, limiting a user to zero or one session.
 - **PlanningSession:** Temporary AI planning state. `planningSessionId` is the primary key; the unique `userId` foreign key limits each user to zero or one planning session. `context` is JSONB and the initial expiry defaults to 24 hours after creation.
-- **Trip:** Confirmed trip owned by a user. Status is `PLANNED`, `IN_PROGRESS`, `COMPLETED`, or `CANCELLED`; deadline, extra JSONB constraints, and completion time are nullable.
+- **Trip:** Confirmed trip owned by a user. Status is `PLANNED`, `IN_PROGRESS`, `COMPLETED`, or `CANCELLED`; deadline, extra JSONB constraints, and completion time are nullable. Confirmed AI proposals may store the arrival deadline and the evaluated constraint JSON in those existing columns.
 - **Stop:** An origin, waypoint, or destination belonging to a trip. `(tripId, position)` is unique, so ordering cannot contain duplicates within a trip. Status is `PENDING`, `VISITED`, or `SKIPPED`.
 - **RoutingPreference:** One structured routing configuration per user with false defaults for avoiding highways, tolls, and ferries.
 - **PersonalPreference:** Flexible user preference text grouped by a dynamic text category. Categories are intentionally not an enum.

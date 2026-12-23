@@ -116,7 +116,9 @@ Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`
 
 AI Chat accepts natural-language trip requests. OpenAI extracts structured intent, including whether a destination is specific, generic, delegated, or still unresolved, and then generates a schema-constrained execution plan. TypeScript validates that plan, executes the chosen allowlisted tools in the planned order, stores verified candidates, and builds a proposal from provider results. When a generic request such as a mall or coffee shop could change the trip, the assistant asks a focused question and lists a few verified nearby options instead of choosing without permission. Failed tool calls are returned to the model for a bounded revised plan. When a request omits an origin, the chat asks the browser for the same one-shot location used by **My location**, then resumes planning with those coordinates. Ambiguous places are stored with stable candidate identifiers so a later name, address, number, or delegated choice can be applied without searching again.
 
-A successful plan appears on the existing map with provider distance and duration. The trip is saved only after **Confirm trip**. Rejecting a proposal or an AI failure leaves manual Directions available.
+When a request includes a deadline, stop duration, detour limit, budget, accessibility need, fuel range, opening-hours requirement, or ranking preference, TypeScript evaluates those constraints against verified route data. The proposal can show total trip duration, estimated arrival, detour, stop durations, and constraint status. Estimated arrival times are not guarantees. A route that violates a hard constraint cannot be confirmed. If required evidence such as prices or opening hours is missing, the constraint is reported as unknown rather than assumed satisfied.
+
+A successful plan appears on the existing map with provider distance and duration. The trip is saved only after **Confirm trip**, or after acknowledging unverified constraints when that is required. Rejecting a proposal or an AI failure leaves manual Directions available.
 
 Chat requests use:
 
