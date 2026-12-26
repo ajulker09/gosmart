@@ -123,12 +123,12 @@ export class GeoapifyProvider implements PlaceProvider {
     return this.search("search", query, options);
   }
 
-  async reverseGeocode(latitude: number, longitude: number) {
+  async reverseGeocode(latitude: number, longitude: number, signal?: AbortSignal) {
     const results = await this.request("reverse", {
       lat: String(latitude),
       limit: "1",
       lon: String(longitude),
-    });
+    }, signal);
     return results[0] ?? null;
   }
 
@@ -146,9 +146,11 @@ export class GeoapifyProvider implements PlaceProvider {
       }
     }
 
+    options.signal?.throwIfAborted();
     const searched = options.proximity
       ? await this.autocomplete(query, options)
       : await this.forwardGeocode(query, options);
+    options.signal?.throwIfAborted();
     const candidates = searched.length > 0
       ? searched
       : options.proximity
@@ -166,7 +168,7 @@ export class GeoapifyProvider implements PlaceProvider {
     if (options.proximity) {
       parameters.bias = `proximity:${options.proximity.longitude},${options.proximity.latitude}`;
     }
-    return this.request(path, parameters);
+    return this.request(path, parameters, options.signal);
   }
 
   private async placesSearch(
@@ -194,7 +196,7 @@ export class GeoapifyProvider implements PlaceProvider {
     try {
       const response = await this.fetchImplementation(url, {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
       });
       if (!response.ok) throw new PlaceProviderUnavailableError();
       const body = (await response.json()) as { features?: unknown };
@@ -214,7 +216,7 @@ export class GeoapifyProvider implements PlaceProvider {
     }
   }
 
-  private async request(path: string, parameters: Record<string, string>) {
+  private async request(path: string, parameters: Record<string, string>, signal?: AbortSignal) {
     const apiKey = this.apiKey()?.trim();
     if (!apiKey) throw new PlaceProviderUnavailableError();
 
@@ -231,7 +233,7 @@ export class GeoapifyProvider implements PlaceProvider {
     try {
       const response = await this.fetchImplementation(url, {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
       });
       if (!response.ok) throw new PlaceProviderUnavailableError();
 

@@ -3,6 +3,7 @@ import { PlaceSearchField } from "./PlaceSearchField";
 
 interface PlaceSearchPanelProps {
   origin: LocationResult | null;
+  destinationQuery?: string;
   destination: LocationResult | null;
   onOriginChange: (location: LocationResult | null) => void;
   onDestinationChange: (location: LocationResult | null) => void;
@@ -46,6 +47,7 @@ export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
         <PlaceSearchField
           label="Destination"
           placeholder="Where do you want to go?"
+          initialQuery={props.destinationQuery ?? ""}
           value={props.destination}
           onSelect={props.onDestinationChange}
         />

@@ -90,6 +90,7 @@ export async function executeValidatedPlan(options: {
   locations: ResolvedLocation[];
   currentLocation: LocationResult | null;
   pendingClarification: PendingClarification | null;
+  checkpoint?: (locations: ResolvedLocation[]) => void;
 }): Promise<PlanExecutionState> {
   const state: PlanExecutionState = {
     locations: [...options.locations],
@@ -105,8 +106,44 @@ export async function executeValidatedPlan(options: {
     completedStepIds: [],
   };
 
-  for (const step of options.validated.orderedSteps) {
+  const steps = options.validated.orderedSteps;
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index]!;
+    if (index > 0) options.checkpoint?.(state.locations);
     if (state.clarification) break;
+    options.runtime.budget?.remaining();
+    // Resolve distinct, independent named fields against the same context.
+    // Merge in plan order so competing clarifications cannot race.
+    if (step.tool === "geocode_place" && !options.pendingClarification) {
+      const batch: ExecutionPlanStep[] = [];
+      const fields = new Set<LocationField>();
+      for (const next of steps.slice(index, index + 3)) {
+        if (next.tool !== "geocode_place" || fields.has(fieldFromStep(next)) ||
+          next.dependsOn.some(id => !state.completedStepIds.includes(id))) break;
+        fields.add(fieldFromStep(next));
+        batch.push(next);
+      }
+      if (batch.length > 1) {
+        const results = await Promise.all(batch.map(async next => {
+          const local: PlanExecutionState = {
+            ...state, locations: [...state.locations], assumptions: [], failures: [], completedStepIds: [],
+          };
+          await executeGeocodeStep(next, options, local);
+          return local;
+        }));
+        results.forEach((local, i) => {
+          const location = findLocation(local.locations, fieldFromStep(batch[i]!));
+          if (location) state.locations = upsertLocation(state.locations, location);
+          state.clarification ??= local.clarification;
+          state.failures.push(...local.failures);
+          state.assumptions.push(...local.assumptions);
+          state.completedStepIds.push(...local.completedStepIds);
+        });
+        index += batch.length - 1;
+        if (state.clarification) break;
+        continue;
+      }
+    }
     const unmet = step.dependsOn.filter((dependency) => !state.completedStepIds.includes(dependency));
     if (unmet.length > 0) {
       state.failures.push({
@@ -209,7 +246,7 @@ async function executeGeocodeStep(
     return;
   }
 
-  const proximity = field === "origin"
+  const proximity = step.arguments.proximityFrom === "none" ? null : field === "origin"
     ? options.currentLocation
     : findLocation(state.locations, "origin")?.selected ?? options.currentLocation;
   const result = await executeTool(options.runtime, "geocode_place", {
@@ -245,18 +282,18 @@ function nearbyField(
 ): { field: LocationField; role: "destination" | "waypoint" } {
   const searchText = step.arguments.query ?? step.arguments.category ?? "";
   const destinationSearch = step.arguments.field === "destination" ||
-    extraction.placeSearch?.role === "destination" ||
-    Boolean(
-      intent.destination &&
-      step.arguments.searchMode !== "along_route" &&
-      (intent.destination.text === searchText ||
+    (step.arguments.field !== "waypoint" && (
+      extraction.placeSearch?.role === "destination" ||
+      Boolean(intent.destination && (
+        intent.destination.text === searchText ||
         intent.destination.text.includes(searchText) ||
-        searchText.includes(intent.destination.text)),
-    );
+        searchText.includes(intent.destination.text)
+      ))
+    ));
   if (destinationSearch && step.arguments.searchMode !== "along_route") {
     return { field: "destination", role: "destination" };
   }
-  const field: LocationField = `waypoint:${Math.max(0, intent.waypoints.findIndex((waypoint) => waypoint.location.text === searchText))}`;
+  const field: LocationField = `waypoint:${step.arguments.waypointIndex ?? Math.max(0, intent.waypoints.findIndex((waypoint) => waypoint.location.text === searchText))}`;
   return { field, role: "waypoint" };
 }
 
@@ -351,13 +388,13 @@ async function executeNearbyStep(
   }
 
   const unique = new Map<string, LocationResult>();
-  for (const sample of samples) {
-    const result = await executeTool(options.runtime, "search_nearby_places", {
+  const searches = await Promise.all(samples.map(sample => executeTool(options.runtime, "search_nearby_places", {
       query: searchQuery,
       latitude: sample.latitude,
       longitude: sample.longitude,
       limit: step.arguments.limit ?? 5,
-    });
+    })));
+  for (const result of searches) {
     if (!recordToolResult(step, result, state)) return;
     for (const candidate of asCandidates(result)) unique.set(candidate.id, candidate);
   }
@@ -383,7 +420,11 @@ async function executeNearbyStep(
 
   const decision = selectionDecision(options.extraction, options.intent, field);
   const alongRoute = step.arguments.searchMode === "along_route";
-  const authorized = alongRoute || decision.authorized;
+  const authorized = decision.authorized || (alongRoute && role === "waypoint" &&
+    options.intent.waypoints.some(w => w.location.text === query) &&
+    options.extraction.placeSearch?.mode === "along_route" &&
+    options.extraction.placeSearch.role === "waypoint" &&
+    options.extraction.placeSearch.query === query);
   if (!authorized) {
     const repeated = options.pendingClarification?.field === field && options.pendingClarification.askedCount >= 1;
     const question = clarificationForCandidates(field, query, ranked, {
@@ -408,8 +449,8 @@ async function executeNearbyStep(
   if (alongRoute && origin && destination && baseline) {
     let best: { location: LocationResult; extra: number; duration: number } | null = null;
     const minimizeTime = options.intent.constraints.some((constraint) => constraint.type === "minimize_driving_time");
-    for (const candidate of ranked.slice(0, MAX_ALONG_ROUTE_EVALUATIONS)) {
-      const evaluated = await executeTool(options.runtime, "compute_route", {
+    const candidates = ranked.slice(0, MAX_ALONG_ROUTE_EVALUATIONS);
+    const routes = await Promise.all(candidates.map(candidate => executeTool(options.runtime, "compute_route", {
         origin: { latitude: origin.latitude, longitude: origin.longitude },
         destination: { latitude: destination.latitude, longitude: destination.longitude },
         waypoints: [
@@ -418,7 +459,9 @@ async function executeNearbyStep(
             .filter((location): location is LocationResult => Boolean(location)),
           candidate.location,
         ].map((location) => ({ latitude: location.latitude, longitude: location.longitude })),
-      });
+    })));
+    for (const [index, evaluated] of routes.entries()) {
+      const candidate = candidates[index]!;
       const route = asRoute(evaluated);
       if (!route) continue;
       state.candidateRoutes.push({ location: candidate.location, route });

@@ -1,3 +1,5 @@
+import { RequestBudget } from "./budget.js";
+import { structuredTripIntentSchema } from "./ai.schemas.js";
 import {
   aiService,
   type IntentExtractionResult,
@@ -22,6 +24,7 @@ import {
 import type { LocationResult, TripProposal } from "@gosmart/shared";
 
 export interface ChatRequestOptions {
+  budget?: RequestBudget;
   continuePlanning?: boolean;
   locationStatus?: CurrentLocationStatus | null;
   currentLocationCapturedAt?: string | null;
@@ -135,16 +138,17 @@ export class AiChatService {
     currentLocation: LocationResult | null,
     options: ChatRequestOptions = {},
   ): Promise<AiChatResult> {
+    const budget = options.budget ?? new RequestBudget();
     const previous = this.queues.get(sessionId) ?? Promise.resolve();
     const result = previous
       .catch(() => undefined)
-      .then(() => this.processMessage(sessionId, userId, message, currentLocation, options));
+      .then(() => this.processMessage(sessionId, userId, message, currentLocation, { ...options, budget }));
     const settled = result.then(() => undefined, () => undefined);
     this.queues.set(sessionId, settled);
     void settled.finally(() => {
       if (this.queues.get(sessionId) === settled) this.queues.delete(sessionId);
     });
-    return result;
+    return budget.wait(result).finally(() => { if (!options.budget) budget.close(); });
   }
 
   private async processMessage(
@@ -154,11 +158,29 @@ export class AiChatService {
     currentLocation: LocationResult | null,
     options: ChatRequestOptions,
   ): Promise<AiChatResult> {
+    const budget = options.budget!;
+    budget.remaining();
     const previous = this.store.get(sessionId);
-    const continuing = Boolean(options.continuePlanning && previous.pendingResumeMessage === message);
-    const modelResult = continuing && previous.lastExtraction
-      ? { extraction: previous.lastExtraction, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+    const continuing = previous.pendingResumeMessage === message && (options.continuePlanning || previous.pendingClarification?.kind !== "current_location");
+    const pending = previous.pendingClarification;
+    const candidates = previous.locations.find(l => l.field === pending?.field)?.candidates;
+    const choosing = pending?.kind === "location_choice" && candidates &&
+      /^\d+$/.test(message) && candidates[Number(message) - 1];
+    const modelResult: IntentExtractionResult = (continuing || choosing) && previous.lastExtraction
+      ? {
+          extraction: choosing ? {
+            ...previous.lastExtraction, intent: "clarification", startsNewTrip: false,
+            answersPendingClarification: true, clarificationNeeded: false,
+            candidateSelection: {
+              field: pending?.field === "destination" || pending?.field === "origin" ? pending.field : "waypoint",
+              strategy: "choose", selectionText: null, candidateNumber: Number(message),
+            },
+          } : previous.lastExtraction,
+          plan: previous.pendingPlan,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        }
       : await this.extractIntent({
+          budget,
           message,
           history: previous.history,
           currentTripIntent: previous.tripIntent,
@@ -180,14 +202,20 @@ export class AiChatService {
           currentLocationAvailable: Boolean(currentLocation ?? previous.currentLocation),
         });
 
-    const extraction = continuing
+    budget.remaining();
+    const extraction = continuing || choosing
       ? modelResult.extraction
       : stabilizeClarificationExtraction(previous, modelResult.extraction, message);
-    const update = continuing
+    if (extraction.originChange.operation === "set" && extraction.originChange.location &&
+        !isCurrentLocationQuery(extraction.originChange.location.text)) {
+      extraction.originUsesCurrentLocation = false;
+    }
+    const update = continuing || choosing
       ? { tripIntent: previous.tripIntent, clarificationQuestion: previous.pendingClarification?.question ?? null }
       : applyIntentExtraction(previous.tripIntent, extraction, previous.locations);
 
-    let locations = continuing
+    structuredTripIntentSchema.parse(update.tripIntent);
+    let locations = continuing || choosing
       ? previous.locations
       : invalidateLocations(previous, update.tripIntent, extraction.startsNewTrip);
     const locationsChanged = JSON.stringify(locations) !== JSON.stringify(previous.locations);
@@ -201,21 +229,38 @@ export class AiChatService {
         extraction.intent !== "general_conversation" &&
         extraction.intent !== "unsupported_request");
 
-    if (related && extraction.startsNewTrip) proposal = null;
-
+    const changed = JSON.stringify(update.tripIntent) !== JSON.stringify(previous.tripIntent);
+    if (related && (extraction.startsNewTrip || changed)) proposal = null;
     const workingState = {
       ...previous,
       tripIntent: update.tripIntent,
       locations,
-      proposal: extraction.startsNewTrip ? null : previous.proposal,
-      toolCache: affectedToolCache(previous.toolCache, locationsChanged || extraction.startsNewTrip),
+      proposal: changed || extraction.startsNewTrip ? null : previous.proposal,
+      toolCache: extraction.startsNewTrip ? [] : affectedToolCache(previous.toolCache,
+        locationsChanged || JSON.stringify(previous.tripIntent.constraints) !== JSON.stringify(update.tripIntent.constraints)),
       pendingClarification: extraction.startsNewTrip ? null : previous.pendingClarification,
       lastExtraction: extraction,
     };
 
     if (related && this.orchestrate) {
+      budget.remaining();
+      this.store.set(sessionId, {
+        ...workingState, pendingPlan: modelResult.plan, pendingResumeMessage: message,
+        proposal: workingState.proposal,
+      });
       try {
         orchestration = await this.orchestrate({
+          budget,
+          initialPlan: modelResult.plan,
+          checkpoint: (verified, cache, plan) => {
+            budget.remaining();
+            locations = verified;
+            workingState.toolCache = cache;
+            this.store.set(sessionId, {
+              ...workingState, locations, pendingPlan: plan, pendingResumeMessage: message,
+              proposal: workingState.proposal,
+            });
+          },
           userId,
           message,
           tripIntent: update.tripIntent,
@@ -225,12 +270,7 @@ export class AiChatService {
           currentLocationCapturedAt: options.currentLocationCapturedAt ?? null,
           locationStatus: options.locationStatus ?? (currentLocation ? "resolved" : null),
         });
-        const tripChanged = JSON.stringify(update.tripIntent) !== JSON.stringify(previous.tripIntent);
-        proposal = orchestration.proposal ?? (
-          extraction.startsNewTrip || orchestration.clarificationQuestion || tripChanged
-            ? null
-            : previous.proposal
-        );
+        proposal = orchestration.proposal;
         locationRequest = orchestration.locationRequest;
         clarificationQuestion = orchestration.clarificationQuestion;
         locations = orchestration.locations;
@@ -247,8 +287,15 @@ export class AiChatService {
         if (orchestration.assumptions.length > 0 && orchestration.proposal) {
           responseMessage = `${orchestration.assumptions.join(" ")} ${responseMessage}`;
         }
-      } catch {
-        responseMessage = "I couldn't create a verified trip proposal. You can continue planning manually in Directions.";
+      } catch (error) {
+        budget.signal.throwIfAborted();
+        budget.failure = error instanceof Error ? error.constructor.name : "planning_error";
+        proposal = null;
+        responseMessage = budget.failure === "AiServiceTimeoutError"
+          ? "The model timed out. Retry or use Directions."
+          : budget.failure === "AiInvalidOutputError"
+            ? "I couldn't validate the model response. Retry or use Directions."
+            : "I couldn't create a verified trip proposal. Retry or use Directions.";
         clarificationQuestion = null;
       }
     } else if (related && !this.orchestrate) {
@@ -303,11 +350,13 @@ export class AiChatService {
       currentLocationCapturedAt: orchestration?.currentLocationCapturedAt ??
         options.currentLocationCapturedAt ??
         previous.currentLocationCapturedAt,
-      pendingResumeMessage: locationRequest ? message : null,
+      pendingResumeMessage: locationRequest || (related && !proposal && !clarificationQuestion) ? message : null,
       toolCache: orchestration?.toolCache ?? workingState.toolCache,
       lastClarificationKey: orchestration?.lastClarificationKey ?? previous.lastClarificationKey,
       lastExtraction: extraction,
+      pendingPlan: locationRequest || clarificationQuestion || !proposal ? orchestration?.llmPlan ?? modelResult.plan : null,
     };
+    budget.remaining();
     this.store.set(sessionId, updatedState);
 
     return {

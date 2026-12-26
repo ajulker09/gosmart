@@ -2,6 +2,12 @@ import type { IntentExtraction, StructuredTripIntent } from "../src/ai/ai.schema
 import type { ExecutionPlan, ExecutionPlanStep } from "../src/ai/execution-plan.js";
 import type { ExecutionPlanResult, IntentExtractionResult } from "../src/ai/ai.service.js";
 
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 export function extractedIntent(
   overrides: Partial<IntentExtraction> = {},
 ): IntentExtraction {

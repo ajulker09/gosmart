@@ -17,7 +17,7 @@ export class GeoapifyRoutingProvider implements RoutingProvider {
     private readonly timeoutMs = DEFAULT_TIMEOUT_MS,
   ) {}
 
-  async computeRoute(points: RouteCoordinate[]): Promise<ComputedRoute> {
+  async computeRoute(points: RouteCoordinate[], signal?: AbortSignal): Promise<ComputedRoute> {
     const apiKey = this.apiKey()?.trim();
     if (!apiKey) throw new RoutingProviderUnavailableError();
 
@@ -34,7 +34,7 @@ export class GeoapifyRoutingProvider implements RoutingProvider {
     try {
       const response = await this.fetchImplementation(url, {
         headers: { Accept: "application/geo+json, application/json" },
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs),
       });
       if (!response.ok) throw new RoutingProviderUnavailableError();
 

@@ -56,6 +56,7 @@ export function DashboardPage() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [origin, setOrigin] = useState<SelectedLocation | null>(null);
   const [gpsLocation, setGpsLocation] = useState<LocationResult | null>(null);
+  const [manualQuery, setManualQuery] = useState("");
   const [destination, setDestination] = useState<LocationResult | null>(null);
   const [waypoints, setWaypoints] = useState<WaypointSelection[]>([]);
   const [route, setRoute] = useState<ComputedRoute | null>(null);
@@ -467,6 +468,13 @@ export function DashboardPage() {
               <AiChatPanel
                 currentLocation={gpsLocation}
                 onProposalChange={handleAiProposal}
+                onDirections={(query) => {
+                  if (query) {
+                    changeDestination(null);
+                    setManualQuery(query);
+                  }
+                  setActiveTab("directions");
+                }}
                 onTripConfirmed={(trip) => rememberSavedTrip(trip)}
               />
             </div>
@@ -481,7 +489,11 @@ export function DashboardPage() {
                 origin={origin}
                 destination={destination}
                 onOriginChange={changeOrigin}
-                onDestinationChange={changeDestination}
+                destinationQuery={manualQuery}
+                onDestinationChange={(location) => {
+                  setManualQuery("");
+                  changeDestination(location);
+                }}
                 waypoints={waypoints}
                 onAddWaypoint={addWaypoint}
                 onRemoveWaypoint={removeWaypoint}

@@ -67,6 +67,22 @@ describe("AI chat", () => {
     expect(screen.getByRole("textbox", { name: "Message GoSmart" })).toBeEnabled();
   });
 
+  it("preserves a timed-out request and offers the destination as search text", async () => {
+    const onDirections = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      error: "AI response timed out.", destinationQuery: "Central Library",
+    }, { status: 504 })));
+    const user = userEvent.setup();
+    render(<AiChatPanel onDirections={onDirections} />);
+    const input = screen.getByRole("textbox", { name: "Message GoSmart" });
+    await user.type(input, "Drive to Central Library");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("alert");
+    expect(input).toHaveValue("Drive to Central Library");
+    await user.click(screen.getByRole("button", { name: "Search destination in Directions" }));
+    expect(onDirections).toHaveBeenCalledWith("Central Library");
+  });
+
   it("requests browser location and resumes planning with the granted coordinates", async () => {
     const getCurrentPosition = vi.fn<Geolocation["getCurrentPosition"]>((success) => {
       success({

@@ -16,7 +16,8 @@ export const chatMessageSchema = z.object({
 const aiEnvironmentSchema = z.object({
   OPENAI_API_KEY: z.string().trim().min(1),
   OPENAI_MODEL: z.string().trim().min(1),
-  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(15_000),
+  OPENAI_REASONING_EFFORT: z.enum(["none", "low", "medium", "high"]).optional(),
+  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(9_800),
 });
 
 export class AiConfigurationError extends Error {
@@ -38,6 +39,7 @@ export function getAiConfig() {
   return {
     apiKey: environment.data.OPENAI_API_KEY,
     model: environment.data.OPENAI_MODEL,
+    effort: environment.data.OPENAI_REASONING_EFFORT,
     timeoutMs: environment.data.OPENAI_TIMEOUT_MS,
   };
 }

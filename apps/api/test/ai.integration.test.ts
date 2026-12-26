@@ -7,7 +7,7 @@ import {
   AiServiceTimeoutError,
   getAiErrorDiagnostic,
 } from "../src/ai/ai.service.js";
-import { extractedIntent, modelResult } from "./ai.fixtures.js";
+import { deferred, extractedIntent, modelResult } from "./ai.fixtures.js";
 import { agentOrchestrator } from "../src/ai/agent-orchestrator.js";
 
 const appOrigin = "http://localhost:5173";
@@ -57,6 +57,31 @@ beforeEach(() => {
 });
 
 describe("AI chat API integration", () => {
+  it("limits repeated chat requests by authenticated user", async () => {
+    const agent = await authenticatedAgent("limited");
+    for (let i = 0; i < 20; i++) {
+      await agent.post("/api/ai/chat").set("Origin", appOrigin).send({ message: "Hello" }).expect(200);
+    }
+    await agent.post("/api/ai/chat").set("Origin", appOrigin).send({ message: "Hello" }).expect(429);
+    expect(aiService.extractIntent).toHaveBeenCalledTimes(20);
+  });
+
+  it("rejects a duplicate while the first request is still running", async () => {
+    const agent = await authenticatedAgent("overlap");
+    const started = deferred<void>();
+    const finish = deferred<ReturnType<typeof modelResult>>();
+    vi.mocked(aiService.extractIntent).mockImplementationOnce(async () => {
+      started.resolve();
+      return finish.promise;
+    });
+    const send = () => agent.post("/api/ai/chat").set("Origin", appOrigin).send({ message: "Hello" });
+    const first = send().expect(200).then(response => response);
+    await started.promise;
+    await send().expect(429);
+    finish.resolve(modelResult(extractedIntent({ intent: "general_conversation" })));
+    await first;
+    expect(aiService.extractIntent).toHaveBeenCalledTimes(1);
+  });
   it("sanitizes development diagnostics without hiding provider metadata", () => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test-secret-value");
     const providerError = Object.assign(
@@ -143,7 +168,7 @@ describe("AI chat API integration", () => {
     );
   });
 
-  it("prints complete structured development diagnostics without collapsed objects", async () => {
+  it("logs performance metrics without personal trip data", async () => {
     vi.stubEnv("NODE_ENV", "development");
     const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.mocked(aiService.extractIntent).mockResolvedValue(
@@ -171,8 +196,9 @@ describe("AI chat API integration", () => {
       .expect(200);
 
     const output = log.mock.calls.flat().join("\n");
-    expect(output).toContain('"extractedIntent"');
-    expect(output).toContain('"location": {');
+    expect(output).toContain('"promptVersion"');
+    expect(output).toContain('"latencyMs"');
+    expect(output).not.toMatch(/Home|Office|Pharmacy|Stop at the pharmacy/);
     expect(output).toContain('"tokenUsage"');
     expect(output).not.toContain("[Object]");
   });

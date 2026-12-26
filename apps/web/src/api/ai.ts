@@ -1,7 +1,7 @@
 import type { AiChatResponse, LocationResult, ProposalConfirmationResponse, SavedTrip, TripProposal } from "@gosmart/shared";
 import { ApiError } from "./auth";
 
-const CHAT_TIMEOUT_MS = 75_000;
+const CHAT_TIMEOUT_MS = 10_000;
 export type ChatLocationStatus = "granted" | "denied" | "unavailable" | "timeout" | "stale";
 
 export interface ChatLocationPayload extends LocationResult {
@@ -12,8 +12,13 @@ export interface ChatLocationPayload extends LocationResult {
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 async function safeError(response: Response): Promise<ApiError> {
   let message = "AI chat is temporarily unavailable. Please try again.";
-  try { const body: unknown = await response.json(); if (isRecord(body) && typeof body.error === "string") message = body.error; } catch { /* fallback */ }
-  return new ApiError(message, response.status);
+  let destinationQuery: string | undefined;
+  try {
+    const body: unknown = await response.json();
+    if (isRecord(body) && typeof body.error === "string") message = body.error;
+    if (isRecord(body) && typeof body.destinationQuery === "string") destinationQuery = body.destinationQuery;
+  } catch { /* fallback */ }
+  return Object.assign(new ApiError(message, response.status), { destinationQuery });
 }
 function parseProposal(value: unknown): TripProposal | null {
   if (value === null) return null;
@@ -28,7 +33,7 @@ function parseLocationRequest(value: unknown): AiChatResponse["locationRequest"]
 export async function sendChatMessage(
   message: string,
   currentLocation: ChatLocationPayload | null,
-  options: { continuePlanning?: boolean; locationStatus?: ChatLocationStatus } = {},
+  options: { signal?: AbortSignal; continuePlanning?: boolean; locationStatus?: ChatLocationStatus } = {},
 ): Promise<AiChatResponse> {
   const response = await fetch("/api/ai/chat", {
     method: "POST",
@@ -40,7 +45,7 @@ export async function sendChatMessage(
       ...(options.continuePlanning ? { continuePlanning: true } : {}),
       ...(options.locationStatus ? { locationStatus: options.locationStatus } : {}),
     }),
-    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(CHAT_TIMEOUT_MS)]) : AbortSignal.timeout(CHAT_TIMEOUT_MS),
   });
   if (!response.ok) throw await safeError(response);
   const body: unknown = await response.json();
@@ -49,6 +54,7 @@ export async function sendChatMessage(
     message: body.message,
     intent: body.intent,
     tripIntent: body.tripIntent,
+    ...(typeof body.destinationQuery === "string" ? { destinationQuery: body.destinationQuery } : {}),
     clarificationQuestion: body.clarificationQuestion,
     proposal: parseProposal(body.proposal),
     locationRequest: parseLocationRequest(body.locationRequest),

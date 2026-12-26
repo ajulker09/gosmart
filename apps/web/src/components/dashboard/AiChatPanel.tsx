@@ -37,7 +37,8 @@ function toChatLocation(
   };
 }
 
-export function AiChatPanel({ currentLocation = null, onProposalChange = () => undefined, onTripConfirmed = () => undefined }: {
+export function AiChatPanel({ currentLocation = null, onProposalChange = () => undefined, onTripConfirmed = () => undefined, onDirections }: {
+  onDirections?: (query: string) => void;
   currentLocation?: LocationResult | null;
   onProposalChange?: (proposal: TripProposal | null) => void;
   onTripConfirmed?: (trip: SavedTrip) => void;
@@ -49,6 +50,9 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   const nextMessageId = useRef(0);
   const [proposal, setProposal] = useState<TripProposal | null>(null);
   const [proposalStatus, setProposalStatus] = useState<"idle" | "working">("idle");
+  const [destinationQuery, setDestinationQuery] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
   const gpsLocationRef = useRef<ChatLocationPayload | null>(null);
 
   useEffect(() => {
@@ -58,11 +62,13 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   }, [currentLocation]);
 
   async function resolveLocationIfNeeded(message: string, response: Awaited<ReturnType<typeof sendChatMessage>>) {
+    const signal = active.current!.signal;
     if (!response.locationRequest) return response;
     const location = await requestBrowserLocation();
+    signal.throwIfAborted();
     if (location.status !== "granted") {
       return sendChatMessage(message, gpsLocationRef.current, {
-        continuePlanning: true,
+        signal, continuePlanning: true,
         locationStatus: location.status,
       });
     }
@@ -83,7 +89,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     );
     gpsLocationRef.current = payload;
     return sendChatMessage(message, payload, {
-      continuePlanning: true,
+      signal, continuePlanning: true,
       locationStatus: "granted",
     });
   }
@@ -97,13 +103,19 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
       ...current,
       { id: nextMessageId.current++, role: "user", text: message },
     ]);
+    const controller = new AbortController();
+    active.current = controller;
+    setDestinationQuery("");
     setInput("");
     setError(null);
     setIsLoading(true);
 
     try {
-      const initial = await sendChatMessage(message, gpsLocationRef.current);
+      const initial = await sendChatMessage(message, gpsLocationRef.current, { signal: controller.signal });
       const response = await resolveLocationIfNeeded(message, initial);
+      controller.signal.throwIfAborted();
+      setDestinationQuery(response.destinationQuery ?? "");
+      if (response.destinationQuery && !response.clarificationQuestion) setInput(message);
       setMessages((current) => [
         ...current,
         {
@@ -115,6 +127,11 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
       setProposal(response.proposal);
       onProposalChange(response.proposal);
     } catch (requestError) {
+      if (controller.signal.aborted) return;
+      setInput(message);
+      if (requestError instanceof Error && "destinationQuery" in requestError && typeof requestError.destinationQuery === "string") {
+        setDestinationQuery(requestError.destinationQuery);
+      }
       setError(
         requestError instanceof DOMException && requestError.name === "TimeoutError"
           ? "AI response timed out. Please try again."
@@ -123,7 +140,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
             : "AI chat is temporarily unavailable. Please try again.",
       );
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) setIsLoading(false);
     }
   }
 
@@ -235,6 +252,11 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
               <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleReject()} className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 disabled:text-slate-400">Reject</button>
             </div>
           </section>
+        ) : null}
+        {onDirections && (destinationQuery || error) ? (
+          <button type="button" className="mb-2 text-blue-700" onClick={() => onDirections(destinationQuery)}>
+            {destinationQuery ? "Search destination in Directions" : "Open Directions"}
+          </button>
         ) : null}
         {error ? <p role="alert" className="mb-2 text-sm text-red-700">{error}</p> : null}
         <div className="flex items-center gap-2 rounded-full border border-slate-300 bg-slate-50 p-1.5 pl-4 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500">

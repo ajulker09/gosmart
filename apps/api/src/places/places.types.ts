@@ -1,6 +1,7 @@
 import type { LocationResult } from "@gosmart/shared";
 
 export interface SearchOptions {
+  signal?: AbortSignal | undefined;
   limit: number;
   proximity?: {
     latitude: number;

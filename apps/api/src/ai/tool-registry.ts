@@ -1,3 +1,5 @@
+import { PlaceProviderTimeoutError } from "../places/geoapify.provider.js";
+import { RoutingProviderTimeoutError } from "../routes/geoapify-routing.provider.js";
 import type { ComputedRoute, LocationResult, SavedTrip } from "@gosmart/shared";
 import { z } from "zod";
 import { geoapifyProvider } from "../places/geoapify.provider.js";
@@ -21,7 +23,7 @@ const routeSchema = z.object({
 
 export type ToolFailureCode = "invalid_arguments" | "unauthorized" | "timeout" | "not_found" | "unavailable";
 export type ToolResult<T> = { success: true; data: T } | { success: false; error: { code: ToolFailureCode; message: string; retryable: boolean } };
-export interface ToolContext { userId: string; canPersist: boolean; signal?: AbortSignal }
+export interface ToolContext { userId: string; canPersist: boolean; signal?: AbortSignal | undefined }
 export interface ToolDefinition<I, O> {
   name: string; description: string; inputSchema: z.ZodType<I>; outputSchema: z.ZodType<O>;
   execute(input: I, context: ToolContext): Promise<O>;
@@ -50,14 +52,16 @@ const definitions = {
   geocode_place: {
     name: "geocode_place", description: "Resolve user-provided location text into verified provider candidates. Never choose among multiple plausible candidates without clarification.",
     inputSchema: geocodeInput, outputSchema: z.object({ candidates: z.array(locationSchema) }),
-    async execute(input: GeocodeInput) {
+    async execute(input: GeocodeInput, context: ToolContext) {
       const options = {
+        signal: context.signal,
         limit: input.limit,
         ...(input.proximity ? { proximity: input.proximity } : {}),
       };
       const geocoded = await geoapifyProvider.forwardGeocode(input.query, options);
       let extras: typeof geocoded = [];
-      if (geocoded.length < input.limit || input.proximity) {
+      if (!geocoded.length) {
+        context.signal?.throwIfAborted();
         try {
           extras = await geoapifyProvider.autocomplete(input.query, options);
         } catch {
@@ -74,9 +78,10 @@ const definitions = {
   search_nearby_places: {
     name: "search_nearby_places", description: "Search verified places matching a name or category near a supplied verified coordinate or route point.",
     inputSchema: nearbyInput, outputSchema: z.object({ candidates: z.array(locationSchema) }),
-    async execute(input: NearbyInput) {
+    async execute(input: NearbyInput, context: ToolContext) {
       return {
         candidates: await geoapifyProvider.searchNearbyPlaces(input.query, {
+          signal: context.signal,
           limit: input.limit,
           proximity: { latitude: input.latitude, longitude: input.longitude },
         }),
@@ -86,7 +91,7 @@ const definitions = {
   compute_route: {
     name: "compute_route", description: "Calculate a driving route through an origin, ordered waypoints, and destination using verified coordinates.",
     inputSchema: computeRouteRequestSchema, outputSchema: routeSchema,
-    async execute(input: RouteInput) { return routeService.compute(input); },
+    async execute(input: RouteInput, context: ToolContext) { return routeService.compute(input, context.signal); },
   },
   estimate_stop_duration: {
     name: "estimate_stop_duration", description: "Return a clearly labelled estimate for time spent at a stop. Use an explicit user duration when supplied.",
@@ -120,33 +125,25 @@ const definitions = {
 export type ToolName = keyof typeof definitions;
 export class UnauthorizedToolError extends Error {}
 
-function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new ToolTimeoutError()), milliseconds)),
-  ]);
-}
-class ToolTimeoutError extends Error {}
-
 export class ToolRegistry {
   readonly definitions = definitions;
 
   async execute(name: string, rawInput: unknown, context: ToolContext): Promise<ToolResult<unknown>> {
     const definition = this.definitions[name as ToolName] as ToolDefinition<unknown, unknown> | undefined;
-    if (!definition) return { success: false, error: { code: "unauthorized", message: "Tool is not allowlisted", retryable: false } };
+    if (!Object.hasOwn(this.definitions, name) || !definition) return { success: false, error: { code: "unauthorized", message: "Tool is not allowlisted", retryable: false } };
     const input = definition.inputSchema.safeParse(rawInput);
     if (!input.success) return { success: false, error: { code: "invalid_arguments", message: "Tool arguments are invalid", retryable: false } };
     try {
-      const output = await withTimeout(
-        definition.execute(input.data, context),
-        name === "compute_route" ? 10_000 : 5_000,
-      );
+      context.signal?.throwIfAborted();
+      const output = await definition.execute(input.data, context);
+      context.signal?.throwIfAborted();
       const parsed = definition.outputSchema.safeParse(output);
       if (!parsed.success) throw new Error("Invalid tool output");
       return { success: true, data: parsed.data };
     } catch (error) {
       if (error instanceof UnauthorizedToolError) return { success: false, error: { code: "unauthorized", message: "Explicit confirmation is required", retryable: false } };
-      if (error instanceof ToolTimeoutError) return { success: false, error: { code: "timeout", message: "Tool execution timed out", retryable: true } };
+      context.signal?.throwIfAborted();
+      if (error instanceof PlaceProviderTimeoutError || error instanceof RoutingProviderTimeoutError) return { success: false, error: { code: "timeout", message: "Tool execution timed out", retryable: true } };
       return { success: false, error: { code: "unavailable", message: "Tool execution failed", retryable: true } };
     }
   }

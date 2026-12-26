@@ -183,6 +183,7 @@ export interface AiLocationRequest {
 }
 
 export interface AiChatResponse {
+  destinationQuery?: string;
   message: string;
   intent: string;
   tripIntent: unknown;

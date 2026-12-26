@@ -210,6 +210,18 @@ export function validateExecutionPlan(
     });
   }
 
+  for (const field of ["origin", "destination"] as const) {
+    const location = intent[field];
+    const resolved = locations.some(item => item.field === field && item.selected);
+    if (!location || resolved || plan.clarificationRequired) continue;
+    if (!plan.steps.some(step =>
+      (step.arguments.field === field && (step.tool === "geocode_place" || step.tool === "search_nearby_places")) ||
+      (field === "destination" && step.tool === "search_nearby_places" && !step.arguments.field &&
+        step.arguments.searchMode === "nearby" && step.arguments.query === location.text))) {
+      issues.push({ stepId: null, message: "Resolve the " + field + " before routing." });
+    }
+  }
+
   const orderedSteps = topologicalSort(plan.steps);
   if (!orderedSteps) {
     issues.push({ stepId: null, message: "Plan dependencies contain a cycle." });

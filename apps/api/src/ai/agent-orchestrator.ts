@@ -1,3 +1,4 @@
+import type { RequestBudget } from "./budget.js";
 import type { LocationResult, TripProposal } from "@gosmart/shared";
 import type { IntentExtraction, StructuredTripIntent } from "./ai.schemas.js";
 import { aiService, summarizeLocations, type TokenUsage } from "./ai.service.js";
@@ -75,6 +76,9 @@ export interface OrchestrationResult {
 }
 
 export interface OrchestrationRequest {
+  budget?: RequestBudget | undefined;
+  checkpoint?: (locations: ResolvedLocation[], cache: ConversationState["toolCache"], plan: ExecutionPlan) => void;
+  initialPlan?: ExecutionPlan | null | undefined;
   userId: string;
   message: string;
   tripIntent: StructuredTripIntent;
@@ -121,6 +125,7 @@ export class AgentOrchestrator {
 
   async run(request: OrchestrationRequest): Promise<OrchestrationResult> {
     const runtime: ToolRuntime = {
+      budget: request.budget,
       userId: request.userId,
       deadline: Date.now() + PLANNING_DEADLINE_MS,
       traces: [],
@@ -144,7 +149,10 @@ export class AgentOrchestrator {
     let pendingClarification = request.state.pendingClarification;
 
     if (request.currentLocation) {
-      currentLocation = await labelCurrentLocation(gpsLocation(request.currentLocation));
+      const gps = gpsLocation(request.currentLocation);
+      currentLocation = currentLocation?.latitude === gps.latitude && currentLocation.longitude === gps.longitude
+        ? currentLocation
+        : await labelCurrentLocation(gps, request.budget?.signal);
       currentLocationStatus = "resolved";
       currentLocationCapturedAt = request.currentLocationCapturedAt ?? new Date().toISOString();
     } else if (request.locationStatus && request.locationStatus !== "resolved" && request.locationStatus !== "unknown") {
@@ -246,7 +254,11 @@ export class AgentOrchestrator {
     );
 
     while (replanAttempts <= MAX_REPLAN_ATTEMPTS) {
-      const planned = await this.createPlan({
+      if (request.budget) request.budget.replans = replanAttempts;
+      const planned: Awaited<ReturnType<CreatePlan>> = replanAttempts === 0 && request.initialPlan
+        ? { plan: request.initialPlan, usage: emptyUsage() }
+        : await this.createPlan({
+        budget: request.budget,
         message: request.message,
         tripIntent,
         extraction: request.extraction,
@@ -256,6 +268,7 @@ export class AgentOrchestrator {
         failures,
         constraintEvaluation: lastConstraintEvaluation,
       });
+      request.budget?.remaining();
       usage = addUsage(usage, planned.usage);
       previousPlan = planned.plan;
       const validated = validateExecutionPlan(planned.plan, tripIntent, locations);
@@ -272,6 +285,7 @@ export class AgentOrchestrator {
       }
 
       const executed = await executeValidatedPlan({
+        checkpoint: verified => request.checkpoint?.(verified, runtime.cache, planned.plan),
         validated: validated.value,
         runtime,
         intent: tripIntent,
@@ -281,7 +295,9 @@ export class AgentOrchestrator {
         currentLocation,
         pendingClarification,
       });
+      request.budget?.remaining();
       locations = executed.locations;
+      request.checkpoint?.(locations, runtime.cache, planned.plan);
       lastAssumptions = executed.assumptions;
 
       if (executed.clarification) {
@@ -339,7 +355,7 @@ export class AgentOrchestrator {
             replanAttempts,
           });
         }
-        if (!findLocation(locations, "destination")?.selected) {
+        if (!findLocation(locations, "destination")?.selected && executed.failures.length === 0) {
           const question = request.extraction.clarificationQuestion ??
             "Do you have a specific place in mind, or should I find one nearby?";
           pendingClarification = pending("location_choice", "destination", question, pendingClarification);
@@ -374,7 +390,7 @@ export class AgentOrchestrator {
         destination &&
         executed.route &&
         waypoints.length === tripIntent.waypoints.length &&
-        (executed.proposalRoute ?? executed.route)
+        executed.proposalRoute
       ) {
         let selectedWaypoints = waypoints;
         let selectedRoute = executed.proposalRoute ?? executed.route!;
@@ -395,6 +411,7 @@ export class AgentOrchestrator {
         let diagnostics: Record<string, unknown> | null = null;
 
         if (hasConstraintWork(tripIntent)) {
+          const started = performance.now();
           const evaluated = await evaluateTripProposal({
             runtime,
             intent: tripIntent,
@@ -406,6 +423,7 @@ export class AgentOrchestrator {
             candidateRoutes: executed.candidateRoutes,
             stopEstimates: executed.stopEstimates,
           });
+          if (request.budget) request.budget.constraintMs += Math.round(performance.now() - started);
           selectedWaypoints = evaluated.waypoints;
           selectedRoute = evaluated.route;
           proposalIntent = evaluated.intent;
@@ -450,7 +468,7 @@ export class AgentOrchestrator {
             proposal = { ...proposal, explanation };
             lastConstraintProposal = proposal;
             lastConstraintExplanation = explanation;
-            if (replanAttempts < MAX_REPLAN_ATTEMPTS) {
+            if (replanAttempts < MAX_REPLAN_ATTEMPTS && (!request.budget || request.budget.remaining() > 2_000)) {
               failures = evaluated.evaluation.conflicts.map((conflict) => ({
                 stepId: null,
                 tool: "evaluate_constraints",
@@ -499,6 +517,7 @@ export class AgentOrchestrator {
             retryable: true,
           }];
       replanAttempts += 1;
+      if (runtime.failedCalls.size && [...runtime.failedCalls.values()].some(count => count >= 2)) break;
     }
 
     if (lastConstraintProposal && lastConstraintExplanation) {
@@ -522,7 +541,12 @@ export class AgentOrchestrator {
       });
     }
 
-    const explanation = "I couldn't create a verified trip proposal. You can continue planning manually in Directions.";
+    const code = failures.find(f => f.code === "timeout" || f.code === "unavailable")?.code ?? failures[0]?.code;
+    if (request.budget) request.budget.failure = code;
+    const explanation = code === "timeout" ? "The map service timed out. Retry or use Directions."
+      : code === "unavailable" ? "The map service is unavailable. Retry or use Directions."
+      : code === "invalid_plan" ? "I couldn't validate the plan. Try rephrasing or use Directions."
+      : "I couldn't create a verified trip proposal. You can continue planning manually in Directions.";
     return resultFromState(runtime, {
       proposal: null,
       clarificationQuestion: null,

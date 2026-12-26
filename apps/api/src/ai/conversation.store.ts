@@ -1,3 +1,4 @@
+import type { ExecutionPlan } from "./execution-plan.js";
 import {
   createEmptyTripIntent,
   type StructuredTripIntent,
@@ -42,6 +43,7 @@ export interface ConversationState {
   pendingResumeMessage: string | null;
   toolCache: CachedToolResult[];
   lastClarificationKey: string | null;
+  pendingPlan?: ExecutionPlan | null | undefined;
   lastExtraction: IntentExtraction | null;
 }
 
@@ -84,6 +86,7 @@ function cloneState(state: ConversationState): ConversationState {
     pendingResumeMessage: state.pendingResumeMessage,
     toolCache: state.toolCache,
     lastClarificationKey: state.lastClarificationKey,
+    pendingPlan: state.pendingPlan,
     lastExtraction: state.lastExtraction,
   });
 }

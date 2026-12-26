@@ -1,4 +1,6 @@
-import { performance } from "node:perf_hooks";
+import { rateLimit } from "express-rate-limit";
+import { RequestBudget, RequestCancelledError, RequestDeadlineError } from "./budget.js";
+import { PROMPT_VERSION } from "./ai.service.js";
 import { Router } from "express";
 import {
   requireAuthentication,
@@ -7,7 +9,6 @@ import {
 import {
   AiInvalidOutputError,
   AiServiceTimeoutError,
-  getAiErrorDiagnostic,
 } from "./ai.service.js";
 import { aiChatService } from "./ai-chat.service.js";
 import { conversationStore } from "./conversation.store.js";
@@ -44,10 +45,20 @@ const proposalBody = z.object({
   acknowledgeUnknownConstraints: z.boolean().optional(),
 });
 
+const limit = {
+  windowMs: 60_000, standardHeaders: "draft-8" as const, legacyHeaders: false,
+  message: { error: "Too many AI requests. Wait a minute and retry." },
+};
+const ipLimit = rateLimit({ ...limit, limit: 60 });
+const userLimit = rateLimit({ ...limit, limit: 20, keyGenerator: req => req.authenticatedUser!.userId });
+const active = new Set<string>();
+
 aiRouter.post(
   "/chat",
   requireTrustedOrigin,
   requireAuthentication,
+  ipLimit,
+  userLimit,
   async (request, response) => {
     const parsed = chatMessageSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -55,19 +66,16 @@ aiRouter.post(
       return;
     }
 
-    const startedAt = performance.now();
-    const correlationId = createCorrelationId();
-    const previous = conversationStore.get(request.authenticatedSessionId!);
-    logDevelopment("received", correlationId, {
-      message: parsed.data.message,
-      previousTripIntent: previous.tripIntent,
-      pendingClarification: previous.pendingClarification,
-      storedLocations: previous.locations,
-      currentLocationStatus: previous.currentLocationStatus,
-      continuePlanning: parsed.data.continuePlanning ?? false,
-      locationStatus: parsed.data.locationStatus ?? null,
-    });
-
+    const userId = request.authenticatedUser!.userId;
+    if (active.has(userId) || active.size >= 8) {
+      response.status(429).json({ error: "Planning is busy. Please retry shortly." });
+      return;
+    }
+    active.add(userId);
+    const budget = new RequestBudget();
+    let outcome = "error";
+    const cancel = () => { if (!response.writableEnded) budget.cancel(); };
+    response.once("close", cancel);
     try {
       const incomingLocation = parsed.data.currentLocation
         ? toLocationResult(parsed.data.currentLocation)
@@ -81,52 +89,19 @@ aiRouter.post(
         parsed.data.message,
         incomingLocation,
         {
+          budget,
           continuePlanning: parsed.data.continuePlanning ?? false,
           locationStatus,
           currentLocationCapturedAt: parsed.data.currentLocation?.capturedAt ?? null,
         },
       );
-      const traces = result.orchestration?.traces ?? [];
-      logDevelopment("completed", correlationId, {
-        status: 200,
-        previousTripIntent: result.previousTripIntent,
-        extractedIntent: result.extraction,
-        currentLocationRequest: result.locationRequest,
-        currentLocationStatus: result.updatedState.currentLocationStatus,
-        pendingClarification: result.updatedState.pendingClarification,
-        storedLocations: result.updatedState.locations,
-        candidateSelection: result.extraction.candidateSelection,
-        resolvedCoordinates: result.updatedState.locations
-          .filter((location) => location.selected)
-          .map((location) => ({
-            field: location.field,
-            id: location.selected?.id,
-            latitude: location.selected?.latitude,
-            longitude: location.selected?.longitude,
-          })),
-        updatedTripState: result.tripIntent,
-        clarificationQuestion: result.clarificationQuestion,
-        reusedToolCalls: traces.filter((trace) => trace.reused).length,
-        newToolCalls: traces.filter((trace) => !trace.reused).length,
-        repeatedCallPrevention: traces.filter((trace) => trace.reused).map((trace) => trace.tool),
-        executionPlan: result.orchestration?.plan ?? null,
-        toolTraces: traces,
-        llmPlan: result.orchestration?.llmPlan ?? null,
-        planFailures: result.orchestration?.planFailures ?? [],
-        replanAttempts: result.orchestration?.replanAttempts ?? 0,
-        extractedConstraints: result.tripIntent.constraints,
-        constraintDiagnostics: result.orchestration?.constraintDiagnostics ?? null,
-        proposalFeasibility: result.proposal?.feasibility ?? null,
-        recoveryAttempts: (result.orchestration?.replanAttempts ?? 0) + traces.filter((trace) => !trace.result.success).length,
-        proposal: result.proposal,
-        failureReason: result.proposal || result.locationRequest || result.clarificationQuestion
-          ? null
-          : result.message,
-        response: result.message,
-        latencyMs: Math.round(performance.now() - startedAt),
-        tokenUsage: result.usage,
-      });
+      budget.remaining();
+      outcome = result.locationRequest ? "gps" : result.proposal?.feasibility === "infeasible" ? "conflict"
+        : result.proposal ? "proposal" : result.clarificationQuestion ? "clarification"
+        : budget.failure ?? (result.intent === "plan_trip" ? "fallback" : "reply");
+      const destination = result.tripIntent.destination?.text;
       response.json({
+        ...(destination && !result.proposal && !result.locationRequest ? { destinationQuery: destination } : {}),
         message: result.message,
         intent: result.intent,
         tripIntent: result.tripIntent,
@@ -135,21 +110,38 @@ aiRouter.post(
         locationRequest: result.locationRequest,
       });
     } catch (error) {
-      const timedOut = error instanceof AiServiceTimeoutError;
-      const invalidOutput = error instanceof AiInvalidOutputError;
-      const status = timedOut ? 504 : invalidOutput ? 502 : 503;
-      logDevelopment("failed", correlationId, {
-        status,
-        latencyMs: Math.round(performance.now() - startedAt),
-        error: getAiErrorDiagnostic(error),
-      });
-      console.error(timedOut ? "OpenAI request timed out" : "OpenAI request failed");
-      response.status(status).json({
-        error: timedOut
-          ? "AI response timed out. Please try again."
-          : invalidOutput
-            ? "AI returned an invalid response. Please try again."
+      if (error instanceof RequestCancelledError) {
+        outcome = "cancelled";
+        return;
+      }
+      const timedOut = error instanceof AiServiceTimeoutError || error instanceof RequestDeadlineError;
+      const invalid = error instanceof AiInvalidOutputError || error instanceof z.ZodError;
+      outcome = timedOut ? "timeout" : invalid ? "invalid_output" : "unavailable";
+      const previous = conversationStore.get(request.authenticatedSessionId!);
+      response.status(timedOut ? 504 : invalid ? 502 : 503).json({
+        error: timedOut ? "AI response timed out. Please try again."
+          : invalid ? "AI returned an invalid response. Please try again."
           : "AI chat is temporarily unavailable. Please try again.",
+        ...(previous.tripIntent.destination ? { destinationQuery: previous.tripIntent.destination.text } : {}),
+      });
+    } finally {
+      active.delete(userId);
+      response.off("close", cancel);
+      budget.close();
+      const latencyMs = Math.round(performance.now() - budget.started);
+      const hits = budget.tools.filter(t => t.cached).length;
+      const usage = budget.usage;
+      logDevelopment("completed", budget.id, {
+        model: budget.model || process.env.OPENAI_MODEL, promptVersion: PROMPT_VERSION,
+        latencyMs, firstUsefulMs: outcome === "cancelled" ? null : latencyMs,
+        models: budget.models, modelCalls: budget.models.length, tools: budget.tools,
+        toolCalls: budget.tools.length - hits, cacheHits: hits, cacheMisses: budget.tools.length - hits,
+        constraintMs: budget.constraintMs, tokenUsage: usage, replans: budget.replans,
+        retries: budget.tools.filter((tool, index) => !tool.cached && budget.tools.slice(0, index)
+          .some(previous => previous.name === tool.name && previous.outcome !== "success")).length,
+        cancelled: outcome === "cancelled", timedOut: outcome === "timeout" || outcome === "AiServiceTimeoutError",
+        outcome, estimatedUsd: budget.model === "gpt-5.4-mini"
+          ? (usage.inputTokens * 0.75 + usage.outputTokens * 4.5) / 1_000_000 : null,
       });
     }
   },
@@ -161,7 +153,7 @@ aiRouter.post("/proposals/:proposalId/confirm", requireTrustedOrigin, requireAut
   if (!params.success || !body.success) return void response.status(400).json({ error: "Invalid proposal confirmation" });
   try {
     const result = await proposalService.confirm(request.authenticatedSessionId!, request.authenticatedUser!.userId, params.data.proposalId, body.data.revision, body.data.acknowledgeUnknownConstraints ?? false);
-    logDevelopment("confirmation", createCorrelationId(), { proposalId: params.data.proposalId, revision: body.data.revision, created: result.created, tripId: result.trip.tripId });
+    logDevelopment("confirmation", createCorrelationId(), {});
     response.status(result.created ? 201 : 200).json({ trip: result.trip, proposalId: params.data.proposalId, revision: body.data.revision });
   } catch (error) {
     if (error instanceof ProposalNotFoundError) return void response.status(404).json({ error: "Pending proposal not found" });
@@ -179,7 +171,7 @@ aiRouter.post("/proposals/:proposalId/reject", requireTrustedOrigin, requireAuth
   if (!params.success || !body.success) return void response.status(400).json({ error: "Invalid proposal rejection" });
   try {
     proposalService.reject(request.authenticatedSessionId!, params.data.proposalId, body.data.revision);
-    logDevelopment("rejection", createCorrelationId(), { proposalId: params.data.proposalId, revision: body.data.revision });
+    logDevelopment("rejection", createCorrelationId(), {});
     response.status(204).end();
   } catch (error) {
     if (error instanceof ProposalNotFoundError) return void response.status(404).json({ error: "Pending proposal not found" });

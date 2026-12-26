@@ -1,3 +1,4 @@
+import type { RequestBudget } from "./budget.js";
 import { randomUUID } from "node:crypto";
 import type { ComputedRoute, LocationResult, TripProposal } from "@gosmart/shared";
 import type {
@@ -87,6 +88,7 @@ const STALE_LOCATION_MS = 5 * 60_000;
 export const MAX_ALONG_ROUTE_EVALUATIONS = 3;
 
 export interface ToolRuntime {
+  budget?: RequestBudget | undefined;
   userId: string;
   deadline: number;
   traces: PlannerTrace[];
@@ -278,10 +280,12 @@ export async function executeTool(
   name: string,
   args: unknown,
 ): Promise<ToolResult<unknown>> {
+  runtime.budget?.remaining(250);
   if (Date.now() > runtime.deadline) throw new PlanningTimeoutError();
   const key = signature(name, args);
   const cached = runtime.cache.find((entry) => entry.signature === key && entry.result.success);
   if (cached) {
+    runtime.budget?.tools.push({ name, ms: 0, cached: true, outcome: "success" });
     runtime.reusedCalls += 1;
     runtime.traces.push({
       tool: name,
@@ -296,9 +300,11 @@ export async function executeTool(
   if ((runtime.failedCalls.get(key) ?? 0) >= 2) throw new PlanningLimitError();
   runtime.plan.push({ tool: name, arguments: args });
   const started = performance.now();
-  const context: ToolContext = { userId: runtime.userId, canPersist: false };
-  const result = await toolRegistry.execute(name, args, context);
+  const context: ToolContext = { userId: runtime.userId, canPersist: false, signal: runtime.budget?.signal };
   runtime.newCalls += 1;
+  const result = await toolRegistry.execute(name, args, context);
+  runtime.budget?.tools.push({ name, ms: Math.round(performance.now() - started), cached: false, outcome: result.success ? "success" : result.error.code });
+  runtime.budget?.remaining();
   if (!result.success) runtime.failedCalls.set(key, (runtime.failedCalls.get(key) ?? 0) + 1);
   runtime.cache = [
     ...runtime.cache.filter((entry) => entry.signature !== key),
@@ -342,9 +348,9 @@ function resultBase(request: PlannerRequest, runtime: ToolRuntime): Omit<
   };
 }
 
-export async function labelCurrentLocation(location: LocationResult): Promise<LocationResult> {
+export async function labelCurrentLocation(location: LocationResult, signal?: AbortSignal): Promise<LocationResult> {
   try {
-    const reverse = await geoapifyProvider.reverseGeocode(location.latitude, location.longitude);
+    const reverse = await geoapifyProvider.reverseGeocode(location.latitude, location.longitude, signal);
     if (!reverse) return { ...location, label: location.label || "Current location", resultType: "gps" };
     return {
       ...location,

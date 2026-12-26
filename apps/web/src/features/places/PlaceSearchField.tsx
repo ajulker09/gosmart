@@ -5,6 +5,7 @@ import { autocompletePlaces } from "../../api/places";
 interface PlaceSearchFieldProps {
   label: string;
   placeholder: string;
+  initialQuery?: string;
   value: LocationResult | null;
   onSelect: (location: LocationResult | null) => void;
 }
@@ -13,6 +14,7 @@ export function PlaceSearchField({
   label,
   placeholder,
   value,
+  initialQuery = "",
   onSelect,
 }: PlaceSearchFieldProps) {
   const inputId = useId();
@@ -24,7 +26,7 @@ export function PlaceSearchField({
   );
   const [isFocused, setIsFocused] = useState(false);
 
-  useEffect(() => setQuery(value?.label ?? ""), [value]);
+  useEffect(() => setQuery(value?.label ?? initialQuery), [value, initialQuery]);
 
   useEffect(() => {
     const normalized = query.trim();

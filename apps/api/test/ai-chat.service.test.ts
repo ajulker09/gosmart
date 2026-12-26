@@ -16,7 +16,7 @@ function scriptedChatService(results: IntentExtractionResult[]) {
   const store = new ConversationStore();
   const requests: IntentExtractionRequest[] = [];
   const service = new AiChatService(store, async (request) => {
-    requests.push(structuredClone(request));
+    requests.push(structuredClone({ ...request, budget: undefined }));
     const result = results.shift();
     if (!result) throw new Error("No scripted extraction result");
     return result;
@@ -80,7 +80,7 @@ describe("AI conversation service", () => {
     const store = new ConversationStore();
     const seen: IntentExtractionRequest[] = [];
     const service = new AiChatService(store, async (request) => {
-      seen.push(structuredClone(request));
+      seen.push(structuredClone({ ...request, budget: undefined }));
       return modelResult(extractedIntent({
         destinationChange: {
           operation: "set",
