@@ -18,6 +18,10 @@ The project owner remains responsible for reviewing the generated code, understa
 - Material AI contributions and limitations should be recorded here as the project evolves.
 - AI should support learning: explanations should make data flow, tradeoffs, and assumptions understandable.
 
-## Not yet implemented
+## Stage 13
+
+AI assistance profiled the existing planner, implemented the shared deadline and combined structured response, added regression tests, exercised live providers and headless Chrome, and documented the results. The project owner retains responsibility for reviewing these changes and confirming personal contributions.
+
+## Runtime scope
 
 The runtime AI integration extracts structured trip intent, including whether a destination is explicit, ambiguous, generic, delegated, or governed by a selection criterion, and whether a requirement is a hard constraint or a soft preference. OpenAI then produces a schema-constrained execution plan that selects allowlisted tools, order, dependencies, and whether clarification is required. TypeScript validates and executes that plan, reuses stored candidates and current-location handling, presents verified options when a preference is unresolved, evaluates constraints with provider-derived routes, and asks the model to replan after structured tool or conflict feedback. Pending proposals require explicit application-side confirmation before persistence. Violated hard constraints cannot be confirmed, and unknown hard constraints require acknowledgement. It does not persist conversations, claim globally optimal routes, invent prices or accessibility, use vector storage, or let the model authorize writes.
