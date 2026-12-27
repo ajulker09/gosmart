@@ -17,7 +17,9 @@ function truncate(value: string): string {
 }
 
 function placeName(place: DraftPlace): string {
-  return clean(place.selected ? displayName(place.selected) : place.query);
+  const name = clean(place.selected ? displayName(place.selected) : place.query);
+  const short = name.split(",")[0]!.trim();
+  return /\p{L}/u.test(short) ? short : name;
 }
 
 export function autoTitle(state: ConversationState, message: string): string | null {

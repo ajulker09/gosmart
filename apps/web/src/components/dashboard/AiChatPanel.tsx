@@ -35,7 +35,7 @@ function newestFirst(conversations: ConversationSummary[]) {
 }
 
 export function AiChatPanel({
-  userId, currentLocation = null, mapDeferred = false,
+  userId, currentLocation = null, mapDeferred = false, visible = true,
   onProposalChange = () => undefined, onTripConfirmed = () => undefined,
   onConversationRestore, onConversationLeave, onDirections, dismissalRef,
 }: {
@@ -43,6 +43,7 @@ export function AiChatPanel({
   onDirections?: (query: string) => void;
   currentLocation?: (LocationResult & { capturedAt?: string }) | null;
   mapDeferred?: boolean;
+  visible?: boolean;
   onProposalChange?: (proposal: TripProposal | null) => void;
   onTripConfirmed?: (trip: SavedTrip) => void;
   onConversationRestore?: (proposal: TripProposal | null, trip: SavedTrip | null) => void;
@@ -397,6 +398,7 @@ export function AiChatPanel({
             {...(dismissalRef ? { dismissalRef } : {})}
             untouchedRef={untouchedRef}
             mapDeferred={mapDeferred}
+            visible={visible}
             isActive={() => isCurrent(key)}
             onCreated={(summary) => {
               if (!mounted.current) return;

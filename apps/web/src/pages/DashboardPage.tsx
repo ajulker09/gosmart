@@ -78,6 +78,7 @@ export function DashboardPage() {
   const [gpsLocation, setGpsLocation] = useState<ChatLocationPayload | null>(null);
   const [mapDeferred, setMapDeferred] = useState(false);
   const mapDeferredRef = useRef(false);
+  const restorePendingRef = useRef(false);
   const chatMapRef = useRef<{ proposal: TripProposal | null; trip: SavedTrip | null }>({ proposal: null, trip: null });
   const [manualQuery, setManualQuery] = useState("");
   const [destination, setDestination] = useState<LocationResult | null>(null);
@@ -187,6 +188,11 @@ export function DashboardPage() {
   }
 
   function dismissProposalPreview() {
+    // A conversation restored in the background keeps its proposal until AI Chat is opened.
+    if (restorePendingRef.current) {
+      chatMapRef.current = { ...chatMapRef.current, trip: null };
+      return;
+    }
     previewRef.current = null;
     chatMapRef.current = { proposal: null, trip: null };
     deferMap(false);
@@ -459,6 +465,7 @@ export function DashboardPage() {
 
   function handleConversationLeave() {
     const hadDeferred = mapDeferredRef.current;
+    restorePendingRef.current = false;
     chatMapRef.current = { proposal: null, trip: null };
     if (navigatingRef.current) {
       if (previewRef.current || hadDeferred) deferMap(true);
@@ -469,6 +476,10 @@ export function DashboardPage() {
 
   function handleConversationRestore(proposal: TripProposal | null, trip: SavedTrip | null) {
     chatMapRef.current = { proposal, trip };
+    if (activeTabRef.current !== "chat") {
+      restorePendingRef.current = true;
+      return;
+    }
     if (navigatingRef.current) {
       deferMap(true);
       return;
@@ -494,6 +505,19 @@ export function DashboardPage() {
     }
     showProposalPreview(proposal);
   }
+
+  const activeTabRef = useRef(activeTab);
+  useLayoutEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "chat" || !restorePendingRef.current) return;
+    restorePendingRef.current = false;
+    const { proposal, trip } = chatMapRef.current;
+    if (proposal || trip) handleConversationRestore(proposal, trip);
+    // Show a background-restored conversation on the map once AI Chat is opened.
+  }, [activeTab]);
 
   useEffect(() => {
     if (navigation.isActive || !mapDeferredRef.current) return;
@@ -702,6 +726,7 @@ export function DashboardPage() {
                   {...(user ? { userId: user.userId } : {})}
                   currentLocation={gpsLocation}
                   mapDeferred={mapDeferred}
+                  visible={activeTab === "chat" && !historyOpen}
                   onConversationRestore={handleConversationRestore}
                   onConversationLeave={handleConversationLeave}
                   dismissalRef={dismissChatProposalRef}

@@ -4,7 +4,7 @@ import type { ComputedRoute, SavedTrip, TripProposal, TripProposalStop } from "@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "../features/auth/AuthContext";
 import { DashboardPage } from "../pages/DashboardPage";
-import { CHAT_URL, CONVERSATION_ID, withConversations } from "./conversation.mock";
+import { CHAT_URL, CONVERSATION_ID, conversationDetail, conversationSummary, messageRecord, withConversations } from "./conversation.mock";
 import { Map } from "./maplibre.mock";
 
 function place(id: string, name: string, latitude: number): TripProposalStop {
@@ -325,6 +325,34 @@ describe("trip proposal cleanup", () => {
     await user.click(screen.getByRole("tab", { name: "Directions" }));
     await user.click(screen.getByRole("button", { name: "End navigation" }));
     expect(await screen.findByText("Drive to Airport")).toBeVisible();
+  });
+
+  it("keeps a background-restored proposal until AI Chat is opened", async () => {
+    const calls = installApi([]);
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>((input, init) => {
+      const url = String(input);
+      if (url === "/api/conversations") return Promise.resolve(Response.json({ conversations: [conversationSummary()], nextCursor: null }));
+      if (url === `/api/conversations/${CONVERSATION_ID}`) {
+        return Promise.resolve(Response.json(conversationDetail({
+          revision: 1, status: "proposed", proposal: proposal(),
+          messages: [messageRecord(1, "user", "Plan"), messageRecord(2, "assistant", "Review")],
+        })));
+      }
+      return base(input, init);
+    }));
+    const user = userEvent.setup();
+    renderDashboard();
+    await screen.findByText("Review");
+    expect(hasRoute()).toBe(false);
+
+    await reopenConfirmedTrip(user);
+    expect(await screen.findByText("Drive to Harbour")).toBeVisible();
+    expect(calls.some(url => url.endsWith("/reject"))).toBe(false);
+
+    await user.click(screen.getByRole("tab", { name: "AI Chat" }));
+    expect(await screen.findByRole("region", { name: "AI trip proposal" })).toBeVisible();
+    await waitFor(() => expect(directions().getByText("Drive to Airport")).toBeInTheDocument());
   });
 
   it("dismisses the proposal when the user edits the route manually", async () => {

@@ -84,6 +84,7 @@ export interface ConversationSessionProps {
   dismissalRef?: RefObject<(() => void) | null>;
   untouchedRef: RefObject<(() => boolean) | null>;
   mapDeferred: boolean;
+  visible?: boolean;
   isActive: () => boolean;
   onCreated: (conversation: ConversationSummary) => void;
   onTurn: (conversation: ConversationSummary) => void;
@@ -96,7 +97,7 @@ export interface ConversationSessionProps {
 }
 
 export function ConversationSession({
-  detail, initialNotice, gpsRef, dismissalRef, untouchedRef, mapDeferred, isActive,
+  detail, initialNotice, gpsRef, dismissalRef, untouchedRef, mapDeferred, visible = true, isActive,
   onCreated, onTurn, onConflict, trackMutation, onRestore, onProposalChange, onTripConfirmed, onDirections,
 }: ConversationSessionProps) {
   const [input, setInput] = useState("");
@@ -164,7 +165,7 @@ export function ConversationSession({
 
   useEffect(() => {
     const panel = transcript.current;
-    if (!panel) return;
+    if (!panel || !visible) return;
     if (prependAnchor.current !== null) {
       prependAnchor.current = null;
       return;
@@ -182,7 +183,7 @@ export function ConversationSession({
     panel.scrollTop = latest && latest.clientHeight > panel.clientHeight
       ? (latest as HTMLElement).offsetTop - 12
       : panel.scrollHeight;
-  }, [messages, progress, isLoading, proposal]);
+  }, [messages, progress, isLoading, proposal, visible]);
 
   function showProposal(next: TripProposal | null) {
     proposalRef.current = next;
