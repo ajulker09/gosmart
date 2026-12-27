@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ComputedRoute } from "@gosmart/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveNavigationPanel } from "../features/navigation/LiveNavigationPanel";
-import { getNavigationProgress } from "../features/navigation/navigation";
+import { forwardMatch, getNavigationProgress, simulatedPosition, usableBranch } from "../features/navigation/navigation";
 import { useLiveNavigation } from "../features/navigation/useLiveNavigation";
 
 const route: ComputedRoute = {
@@ -209,110 +209,100 @@ describe("live navigation", () => {
     expect(screen.getByRole("button", { name: "End navigation" })).toBeVisible();
   });
 
-  it("runs the development simulator and can simulate a wrong-turn reroute", async () => {
-    vi.useFakeTimers();
-    const detourRoute: ComputedRoute = {
+  it("smooths a sharp turn without moving the vehicle off the road", () => {
+    const corner: ComputedRoute = {
       ...route,
-      geometry: {
-        type: "MultiLineString",
-        coordinates: [[[-52.75, 47.55], [-52.75, 47.556]]],
-      },
-      distanceMeters: 700,
-      durationSeconds: 120,
+      geometry: { type: "MultiLineString", coordinates: [[[-52.75, 47.55], [-52.75, 47.56]]] },
     };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ route: detourRoute }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValue(
-        new Response(JSON.stringify({ route }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-    render(<Harness />);
-    fireEvent.click(screen.getByLabelText("Development driving simulator"));
-    fireEvent.change(screen.getByLabelText("Simulator speed"), { target: { value: "120" } });
-    fireEvent.click(screen.getByRole("button", { name: "Start navigation" }));
-    await act(async () => vi.advanceTimersByTimeAsync(1_100));
-    fireEvent.click(screen.getByRole("button", { name: "Simulate wrong turn" }));
-    await act(async () => Promise.resolve());
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await act(async () => vi.advanceTimersByTimeAsync(4_100));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("Route updated")).toBeVisible();
-    expect(screen.getByRole("button", { name: "End navigation" })).toBeVisible();
+    const position = simulatedPosition(corner, 100, 90)!;
+    expect(position.longitude).toBe(-52.75);
+    expect(position.headingDegrees).toBe(45);
+    expect(simulatedPosition(corner, 110, position.headingDegrees)?.headingDegrees).toBe(0);
   });
 
-  it("continues simulated movement along the recalculated route after rerouting", async () => {
+  it("rejects disconnected roads and a route that immediately doubles back", () => {
+    const start = { longitude: -52.75, latitude: 47.55, headingDegrees: 90 };
+    const reversed: ComputedRoute = {
+      ...route,
+      geometry: { type: "MultiLineString", coordinates: [[[-52.75, 47.55], [-52.76, 47.55]]] },
+    };
+    expect(forwardMatch(reversed, start)).toBeNull();
+    const disconnected: ComputedRoute = {
+      ...route,
+      geometry: {
+        type: "MultiLineString",
+        coordinates: [
+          [[-52.75, 47.55], [-52.749, 47.55]],
+          [[-52.749, 47.551], [-52.749, 47.556]],
+        ],
+      },
+    };
+    expect(usableBranch(route, disconnected, 0)).toBe(false);
+  });
+
+  it("drives through the wrong turn, keeps moving during rerouting and visits the remaining stop", async () => {
     vi.useFakeTimers();
-    const detourRoute: ComputedRoute = {
+    const onArrival = vi.fn();
+    const branch: ComputedRoute = {
       ...route,
       geometry: {
         type: "MultiLineString",
-        coordinates: [[[-52.75, 47.55], [-52.75, 47.556]]],
+        coordinates: [[[-52.75, 47.55], [-52.749, 47.55], [-52.749, 47.556]]],
       },
-      distanceMeters: 700,
-      durationSeconds: 120,
     };
-    const recalculatedRoute: ComputedRoute = {
-      ...route,
-      geometry: {
-        type: "MultiLineString",
-        coordinates: [[[-52.75, 47.556], [-52.73, 47.556], [-52.73, 47.55]]],
-      },
-      distanceMeters: 2_200,
-      durationSeconds: 400,
-    };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ route: detourRoute }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValue(
-        new Response(JSON.stringify({ route: recalculatedRoute }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+    let resolveRoute!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { resolveRoute = resolve; });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => Response.json({ route: branch }))
+      .mockImplementationOnce(async () => Response.json({ route }))
+      .mockImplementationOnce(async () => Response.json({ route }))
+      .mockReturnValue(pending);
     vi.stubGlobal("fetch", fetchMock);
-    render(<Harness />);
+    render(<Harness onArrival={onArrival} />);
+    const position = () => JSON.parse(screen.getByTestId("navigation-state").textContent!).position;
     fireEvent.click(screen.getByLabelText("Development driving simulator"));
     fireEvent.change(screen.getByLabelText("Simulator speed"), { target: { value: "120" } });
     fireEvent.click(screen.getByRole("button", { name: "Start navigation" }));
     await act(async () => vi.advanceTimersByTimeAsync(1_100));
     fireEvent.click(screen.getByRole("button", { name: "Simulate wrong turn" }));
-    await act(async () => Promise.resolve());
-
-    const detourRequest = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-    expect(detourRequest.destination.latitude).not.toBeCloseTo(47.55, 3);
-
-    await act(async () => vi.advanceTimersByTimeAsync(4_100));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(position().longitude).toBeCloseTo(-52.749, 5);
+    expect(position().latitude).toBeGreaterThan(47.55);
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const request = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));
+    expect(request.origin.latitude).toBeCloseTo(position().latitude, 6);
+    expect(request.forwardVia.latitude).toBeGreaterThan(request.origin.latitude);
+    expect(request.waypoints).toEqual([{ latitude: 47.55, longitude: -52.74 }]);
+    expect(request.destination.longitude).toEqual(destination.longitude);
+    await act(async () => vi.advanceTimersByTimeAsync(2_000));
+    const before = position();
+    expect(before.latitude).toBeGreaterThan(request.origin.latitude);
+    const rerouted: ComputedRoute = {
+      ...route,
+      geometry: {
+        type: "MultiLineString",
+        coordinates: [
+          [[-52.749, request.origin.latitude], [-52.749, request.forwardVia.latitude]],
+          [[-52.749, request.forwardVia.latitude], [-52.749, 47.5538], [-52.74, 47.5538],
+            [-52.74, 47.55], [-52.73, 47.55]],
+        ],
+      },
+      distanceMeters: 2_100,
+      legs: [{ ...route.legs[0]!, distanceMeters: 1_350 }, { ...route.legs[1]!, distanceMeters: 750 }],
+    };
+    await act(async () => resolveRoute(Response.json({ route: rerouted })));
     expect(screen.getByText("Route updated")).toBeVisible();
-
-    const readPosition = () =>
-      JSON.parse(screen.getByTestId("navigation-state").textContent ?? "{}").position as {
-        latitude: number;
-        longitude: number;
-        headingDegrees?: number;
-      };
-    const before = readPosition();
-    await act(async () => vi.advanceTimersByTimeAsync(2_100));
-    const after = readPosition();
-
-    expect(after.latitude).toBeCloseTo(47.556, 4);
-    expect(after.longitude).toBeGreaterThan(before.longitude);
-    expect(after.longitude).toBeLessThan(-52.73);
-    expect(after.headingDegrees).toBeCloseTo(90, 0);
+    expect(position()).toEqual(before);
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(position().latitude).toBeGreaterThan(before.latitude);
+    await act(async () => vi.advanceTimersByTimeAsync(40_000));
+    expect(screen.getByText("Stop reached: Intermediate stop")).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText("Destination reached")).toBeVisible();
+    expect(onArrival).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("detects ordered stops and finishes when the destination is reached", () => {

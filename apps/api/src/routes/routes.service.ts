@@ -8,9 +8,10 @@ export class RouteService {
   compute(request: ComputeRouteRequest, signal?: AbortSignal) {
     return this.provider.computeRoute([
       request.origin,
+      ...(request.forwardVia ? [request.forwardVia] : []),
       ...request.waypoints,
       request.destination,
-    ], signal);
+    ], signal, Boolean(request.forwardVia));
   }
 }
 

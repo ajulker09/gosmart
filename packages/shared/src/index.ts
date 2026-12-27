@@ -66,6 +66,8 @@ export interface RouteCoordinate {
 
 export interface ComputeRouteRequest {
   origin: RouteCoordinate;
+  /** A direction-preserving road point before the first user stop. */
+  forwardVia?: RouteCoordinate | undefined;
   destination: RouteCoordinate;
   waypoints: RouteCoordinate[];
 }

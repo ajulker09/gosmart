@@ -8,7 +8,11 @@ import {
 } from "../../components/map/geolocation";
 import {
   bearingDegrees,
-  createWrongTurnTarget,
+  forwardMatch,
+  wrongTurnProbes,
+  usableBranch,
+  routeGeometryLength,
+  simulatedPosition,
   distanceMeters,
   getNavigationProgress,
   positionAlongRoute,
@@ -16,6 +20,7 @@ import {
   type NavigationProgress,
 } from "./navigation";
 
+const SIMULATOR_TICK_MS = 250;
 const OFF_ROUTE_METERS = 60;
 const OFF_ROUTE_SAMPLES = 3;
 const REROUTE_COOLDOWN_MS = 20_000;
@@ -57,11 +62,13 @@ export function useLiveNavigation({
   const simulatorTimerRef = useRef<number | null>(null);
   const simulatorDistanceRef = useRef(0);
   const simulatorPathRef = useRef<ComputedRoute | null>(null);
+  const deviatingRef = useRef(false);
   const simulatorEnabledRef = useRef(false);
   const routeRef = useRef(route);
   const destinationRef = useRef(destination);
   const waypointsRef = useRef(waypoints);
   const remainingWaypointsRef = useRef(waypoints);
+  const routeStopCountRef = useRef(waypoints.length);
   const activeRef = useRef(false);
   const previousPositionRef = useRef<OriginPosition | null>(null);
   const progressRouteRef = useRef<ComputedRoute | null>(null);
@@ -103,6 +110,7 @@ export function useLiveNavigation({
     setIsRerouting(false);
     setIsPreparingWrongTurn(false);
     offRouteSamplesRef.current = 0;
+    deviatingRef.current = false;
   }, []);
 
   const stop = useCallback(() => {
@@ -140,19 +148,36 @@ export function useLiveNavigation({
     setIsRerouting(true);
     setError(null);
     try {
-      const nextRoute = await computeRoute(
-        {
-          origin: current,
-          destination: target,
-          waypoints: remainingWaypointsRef.current,
-        },
-        controller.signal,
-      );
+      const path = simulatorEnabledRef.current ? simulatorPathRef.current : null;
+      const forwardVia = path && deviatingRef.current
+        ? positionAlongRoute(path, simulatorDistanceRef.current + 110)
+        : null;
+      const remainingStops = remainingWaypointsRef.current;
+      const nextRoute = await computeRoute({
+        origin: current,
+        destination: target,
+        waypoints: remainingStops,
+        ...(forwardVia ? { forwardVia } : {}),
+      }, controller.signal);
       if (!activeRef.current || controller.signal.aborted || generation !== rerouteGenerationRef.current) return;
+      if (remainingStops !== remainingWaypointsRef.current) {
+        lastRerouteRef.current = -REROUTE_COOLDOWN_MS;
+        return;
+      }
+      if (path) {
+        const latest = previousPositionRef.current;
+        const offset = latest && forwardMatch(nextRoute, latest);
+        if (offset === null || !latest || (forwardVia && forwardMatch(nextRoute, forwardVia) === null)) {
+          throw new Error("No connected forward route was found.");
+        }
+        simulatorDistanceRef.current = offset;
+      }
+      deviatingRef.current = false;
+      routeStopCountRef.current = remainingStops.length;
       routeRef.current = nextRoute;
       simulatorPathRef.current = nextRoute;
-      simulatorDistanceRef.current = 0;
-      previousPositionRef.current = null;
+      previousProgressRef.current = path ? simulatorDistanceRef.current : undefined;
+      progressRouteRef.current = nextRoute;
       onRouteChangeRef.current(nextRoute);
       setRemainingRoute(nextRoute);
       setStatusMessage("Route updated");
@@ -173,7 +198,7 @@ export function useLiveNavigation({
     }
   }, []);
 
-  const acceptPosition = useCallback((rawPosition: OriginPosition) => {
+  const acceptPosition = useCallback((rawPosition: OriginPosition, sampleOffRoute = true) => {
     const activeRoute = routeRef.current;
     if (!activeRef.current || !activeRoute) return;
     if (!isValidOriginPosition(rawPosition)) {
@@ -208,18 +233,20 @@ export function useLiveNavigation({
     const nextProgress = getNavigationProgress(
       activeRoute,
       nextPosition,
-      previousProgressRef.current,
+      simulatorEnabledRef.current && !deviatingRef.current
+        ? simulatorDistanceRef.current
+        : previousProgressRef.current,
     );
-    previousProgressRef.current = nextProgress.geometryProgressMeters;
+
     const onRoute =
       nextProgress.distanceFromRouteMeters <=
       Math.max(OFF_ROUTE_METERS, nextPosition.accuracyMeters ?? 0);
-    const completedWaypointCount = Math.min(
-      nextProgress.visitedWaypointCount,
-      waypointsRef.current.length,
-    );
 
-    let progressedWaypoints = onRoute ? completedWaypointCount : 0;
+    // Leg counts are cumulative for this route, including already visited stops.
+    const completedStops = routeStopCountRef.current - remainingWaypointsRef.current.length;
+    let progressedWaypoints = onRoute && !deviatingRef.current
+      ? Math.max(0, nextProgress.visitedWaypointCount - completedStops)
+      : 0;
     while (remainingWaypointsRef.current.length) {
       const nextWaypoint = remainingWaypointsRef.current[0]!;
       const waypointIndex = waypointsRef.current.indexOf(nextWaypoint);
@@ -240,7 +267,7 @@ export function useLiveNavigation({
     const finalDestination = destinationRef.current;
     const routeEnd = routeEndpoint(activeRoute);
     const reachedRouteEnd =
-      onRoute &&
+      !deviatingRef.current && onRoute &&
       nextProgress.fractionTravelled >= 0.98 &&
       routeEnd !== null &&
       distanceMeters(nextPosition, routeEnd) <= arrivalThreshold;
@@ -262,26 +289,38 @@ export function useLiveNavigation({
       return;
     }
 
-    setProgress(nextProgress);
-    setRemainingRoute({
-      ...activeRoute,
-      geometry: nextProgress.remainingGeometry,
-      distanceMeters: nextProgress.remainingDistanceMeters,
-      durationSeconds: nextProgress.remainingDurationSeconds,
-    });
-    const threshold = Math.max(OFF_ROUTE_METERS, nextPosition.accuracyMeters ?? 0);
-    if (nextProgress.distanceFromRouteMeters > threshold) {
+    // Show progress on the shared approach. Freeze it once the branch
+    // separates so a nearby parallel road cannot advance the original trip.
+    if (!deviatingRef.current || (
+      nextProgress.distanceFromRouteMeters <= 2 &&
+      nextProgress.geometryProgressMeters >= (previousProgressRef.current ?? 0)
+    )) {
+      previousProgressRef.current = nextProgress.geometryProgressMeters;
+      setProgress(nextProgress);
+      setRemainingRoute({
+        ...activeRoute,
+        geometry: nextProgress.remainingGeometry,
+        distanceMeters: nextProgress.remainingDistanceMeters,
+        durationSeconds: nextProgress.remainingDurationSeconds,
+      });
+    }
+    if (!sampleOffRoute) return;
+    if (!onRoute) {
       offRouteSamplesRef.current += 1;
-      if (offRouteSamplesRef.current >= OFF_ROUTE_SAMPLES) void reroute(nextPosition);
+      if (offRouteSamplesRef.current >= OFF_ROUTE_SAMPLES && !rerouteAbortRef.current) {
+        void reroute(nextPosition);
+      }
     } else {
       offRouteSamplesRef.current = 0;
     }
   }, [finish, reroute]);
 
   const triggerWrongTurn = useCallback(async () => {
-    const current = position;
-    if (!import.meta.env.DEV || !activeRef.current || !simulatorEnabledRef.current || !current || isPreparingWrongTurn) return;
-    wrongTurnAbortRef.current?.abort();
+    if (
+      !import.meta.env.DEV || !activeRef.current || !simulatorEnabledRef.current ||
+      !previousPositionRef.current || deviatingRef.current || wrongTurnAbortRef.current ||
+      rerouteAbortRef.current
+    ) return;
     const controller = new AbortController();
     const generation = wrongTurnGenerationRef.current + 1;
     wrongTurnGenerationRef.current = generation;
@@ -289,14 +328,34 @@ export function useLiveNavigation({
     setIsPreparingWrongTurn(true);
     setError(null);
     try {
-      const detour = await computeRoute(
-        { origin: current, destination: createWrongTurnTarget(current), waypoints: [] },
-        controller.signal,
-      );
-      if (!activeRef.current || controller.signal.aborted || generation !== wrongTurnGenerationRef.current) return;
-      simulatorPathRef.current = detour;
-      simulatorDistanceRef.current = 0;
-      setStatusMessage("Simulating a wrong turn on a routed road");
+      const original = routeRef.current!;
+      // If the car passed the junction during the first lookup, try once
+      // from its new position. Never rewind to catch a missed branch.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const origin = previousPositionRef.current!;
+        const travelled = simulatorDistanceRef.current;
+        const probes = wrongTurnProbes(original, travelled);
+        const results = await Promise.allSettled(probes.map(destination =>
+          computeRoute({ origin, destination, waypoints: [] }, controller.signal)));
+        if (
+          !activeRef.current || controller.signal.aborted ||
+          generation !== wrongTurnGenerationRef.current || original !== routeRef.current
+        ) return;
+        const latest = previousPositionRef.current!;
+        for (const result of results) {
+          if (result.status !== "fulfilled") continue;
+          const offset = forwardMatch(result.value, latest);
+          if (offset === null || !usableBranch(original, result.value, offset)) continue;
+          simulatorPathRef.current = result.value;
+          simulatorDistanceRef.current = offset;
+          deviatingRef.current = true;
+          lastRerouteRef.current = -REROUTE_COOLDOWN_MS;
+          setStatusMessage("Simulating a wrong turn on a routed road");
+          return;
+        }
+        if (simulatorDistanceRef.current - travelled < 15) break;
+      }
+      throw new Error("No connected alternative road found here. Try again farther along the route.");
     } catch (requestError) {
       if (controller.signal.aborted || generation !== wrongTurnGenerationRef.current) return;
       setError(
@@ -310,7 +369,7 @@ export function useLiveNavigation({
         setIsPreparingWrongTurn(false);
       }
     }
-  }, [isPreparingWrongTurn, position]);
+  }, []);
 
   const start = useCallback(async () => {
     if (!routeRef.current || !destinationRef.current || activeRef.current) return;
@@ -322,6 +381,7 @@ export function useLiveNavigation({
     setRemainingRoute(routeRef.current);
     activeRef.current = true;
     remainingWaypointsRef.current = waypointsRef.current;
+    routeStopCountRef.current = remainingWaypointsRef.current.length;
     lastRerouteRef.current = -REROUTE_COOLDOWN_MS;
     previousPositionRef.current = null;
     progressRouteRef.current = null;
@@ -337,15 +397,30 @@ export function useLiveNavigation({
       simulatorEnabledRef.current = true;
       simulatorPathRef.current = routeRef.current;
       simulatorDistanceRef.current = 0;
-      const first = positionAlongRoute(routeRef.current, 0);
+      const first = simulatedPosition(routeRef.current, 0);
       if (first) acceptPosition(first);
+      let elapsedSinceSample = 0;
       simulatorTimerRef.current = window.setInterval(() => {
         const simulatorPath = simulatorPathRef.current;
         if (!simulatorPath || !activeRef.current) return;
-        simulatorDistanceRef.current += simulatorSpeedRef.current / 3.6;
-        const simulated = positionAlongRoute(simulatorPath, simulatorDistanceRef.current);
-        if (simulated) acceptPosition(simulated);
-      }, 1_000);
+        const length = routeGeometryLength(simulatorPath);
+        const step = (simulatorSpeedRef.current / 3.6) * (SIMULATOR_TICK_MS / 1_000);
+        simulatorDistanceRef.current = Math.min(length, simulatorDistanceRef.current + step);
+        if (deviatingRef.current && simulatorDistanceRef.current === length) {
+          setError("The alternative road ended. Waiting for a connected route.");
+          return;
+        }
+        // Keep the same one-second cadence for the sustained off-route check.
+        elapsedSinceSample += SIMULATOR_TICK_MS;
+        const sample = elapsedSinceSample >= 1_000;
+        if (sample) elapsedSinceSample = 0;
+        const simulated = simulatedPosition(
+          simulatorPath,
+          simulatorDistanceRef.current,
+          previousPositionRef.current?.headingDegrees,
+        );
+        if (simulated) acceptPosition(simulated, sample);
+      }, SIMULATOR_TICK_MS);
       return;
     }
 
