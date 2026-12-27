@@ -108,7 +108,7 @@ describe("AI chat", () => {
     expect(onDirections).toHaveBeenCalledWith("Central Library");
   });
 
-  it("requests browser location and resumes planning with the granted coordinates", async () => {
+  it("requests browser location only after chat consent and resumes automatically", async () => {
     const getCurrentPosition = vi.fn<Geolocation["getCurrentPosition"]>((success) => {
       success({
         coords: {
@@ -131,8 +131,16 @@ describe("AI chat", () => {
     });
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        message: "I need your current location to start from where you are.",
+        message: "Can I use your current location?",
         intent: "plan_trip",
+        tripIntent: {},
+        clarificationQuestion: "Can I use your current location?",
+        proposal: null,
+        locationRequest: null,
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        message: "Requesting your location from the browser.",
+        intent: "clarification",
         tripIntent: {},
         clarificationQuestion: null,
         proposal: null,
@@ -152,9 +160,13 @@ describe("AI chat", () => {
     await screen.findByRole("textbox", { name: "Message GoSmart" });
     await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), "Take me to the museum");
     await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByText("Can I use your current location?")).toBeVisible();
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), "Yes");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
     expect(await screen.findByText("Here's a route from Current location to the museum.")).toBeVisible();
     expect(getCurrentPosition).toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenNthCalledWith(2, CHAT_URL, expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(3, CHAT_URL, expect.objectContaining({
       body: expect.stringContaining("\"continuePlanning\":true"),
     }));
   });

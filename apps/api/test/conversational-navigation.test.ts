@@ -57,19 +57,22 @@ describe("conversational navigation", () => {
     const service = new AiChatService(store, model);
     const message = "Go to the mall";
     const first = await service.chat("s", "u", message, null);
-    expect(first.locationRequest).toEqual({ purpose: "origin" });
-    const second = await service.chat("s", "u", message, gps, {
+    expect(first.locationRequest).toBeNull();
+    expect(first.clarificationQuestion).toBe("Can I use your current location?");
+    const consent = await service.chat("s", "u", "Yes", null);
+    expect(consent.locationRequest).toEqual({ purpose: "origin" });
+    const second = await service.chat("s", "u", "Yes", gps, {
       continuePlanning: true, locationStatus: "resolved", currentLocationCapturedAt: new Date().toISOString(),
     });
     expect(second.clarificationQuestion).toBe("Which mall?");
     expect(second.proposal).toBeNull();
-    expect(store.get("s").history).toHaveLength(2);
+    expect(store.get("s").history).toHaveLength(4);
     const option = second.options?.find(choice => choice.label.includes("Harbour Mall"));
     expect(option).toBeDefined();
     const choice = { optionId: option!.id };
     await expect(service.chat("other", "u", "Harbour Mall", null, choice)).rejects.toBeInstanceOf(StaleChoiceError);
-    expect(store.get("s").gps).toBeNull();
-    expect(second.messages).toMatchObject([{ role: "assistant", position: 2, content: "Which mall?" }]);
+    expect(store.get("s").gps?.location).toMatchObject({ latitude: gps.latitude, longitude: gps.longitude });
+    expect(second.messages).toMatchObject([{ role: "assistant", position: 4, content: "Which mall?" }]);
     const selected = await service.chat("s", "u", "Harbour Mall", gps, choice);
     expect(selected.proposal?.destination.id).toBe(mall.id);
     expect(selected.clarificationQuestion).toBeNull();
@@ -102,7 +105,8 @@ describe("conversational navigation", () => {
     const second = await service.chat("s", "u", "Harbour Mall", gps, {
       optionId: option.id, currentLocationCapturedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
     });
-    expect(second.locationRequest).toEqual({ purpose: "origin" });
+    expect(second.locationRequest).toBeNull();
+    expect(second.clarificationQuestion).toBe("Can I use your current location?");
   });
 
   it.each(["denied", "unavailable", "timeout"] as const)("asks for a starting address after GPS is %s", async locationStatus => {
@@ -116,8 +120,10 @@ describe("conversational navigation", () => {
     );
     const service = new AiChatService(new ConversationStore(), model);
     const first = await service.chat("s", "u", "Take me to the airport", null);
-    expect(first.locationRequest).toEqual({ purpose: "origin" });
-    const second = await service.chat("s", "u", "Take me to the airport", null, { continuePlanning: true, locationStatus });
+    expect(first.clarificationQuestion).toBe("Can I use your current location?");
+    const consent = await service.chat("s", "u", "Yes", null);
+    expect(consent.locationRequest).toEqual({ purpose: "origin" });
+    const second = await service.chat("s", "u", "Yes", null, { continuePlanning: true, locationStatus });
     expect(second.locationRequest).toBeNull();
     expect(second.clarificationQuestion).toMatch(/start|origin/i);
   });
@@ -163,6 +169,9 @@ describe("conversational navigation", () => {
     const geocodes = vi.spyOn(geoapifyProvider, "forwardGeocode").mockImplementation(async query =>
       places.filter(item => item.name === query),
     );
+    const nearby = vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockImplementation(async query =>
+      places.filter(item => item.name === query),
+    );
     const compute = vi.spyOn(routeService, "compute").mockImplementation(async ({ waypoints }) => ({
       ...route,
       legs: Array.from({ length: waypoints.length + 1 }, () => route.legs[0]!),
@@ -193,7 +202,10 @@ describe("conversational navigation", () => {
     expect(removed.proposal?.waypoints).toEqual([]);
     expect(removed.proposal?.origin.id).toBe(home.id);
     expect(removed.proposal?.destination.id).toBe(airport.id);
-    expect(geocodes).toHaveBeenCalledTimes(4);
-    expect(compute).toHaveBeenCalledTimes(3);
+    expect(geocodes).toHaveBeenCalledTimes(3);
+    expect(nearby).toHaveBeenCalledTimes(1);
+    // The first route with a waypoint also computes the direct baseline used
+    // by the geographic suitability check.
+    expect(compute).toHaveBeenCalledTimes(4);
   });
 });

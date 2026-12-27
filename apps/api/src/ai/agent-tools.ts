@@ -18,6 +18,7 @@ import {
   normalizeText,
   pickDelegatedCandidate,
   preferGeographicMatches,
+  queryMentionsCity,
   rankCandidates,
   shouldAutoSelect,
   type Coordinate,
@@ -30,6 +31,9 @@ const placeArgs = z.strictObject({ field: z.string().trim().min(1).max(80) });
 const routeArgs = z.strictObject({ baseline: z.boolean().optional() });
 const cacheMs = TOOL_CACHE_TTL_MS;
 const maxCalls = 20;
+const NEARBY_RADII_METERS = [5_000, 20_000, 50_000] as const;
+const MAX_CONTEXT_DISTANCE_METERS = NEARBY_RADII_METERS.at(-1)!;
+const ADMINISTRATIVE_RESULTS = new Set(["city", "county", "state", "country", "suburb", "postcode"]);
 
 class ToolError extends Error {
   constructor(message: string, readonly retryable = false) {
@@ -121,8 +125,7 @@ function currentLocation(turn: Turn) {
       throw new ToolError("Current location is unavailable. Ask for a starting point.");
     }
     state.gpsStatus = "requested";
-    turn.locationRequest = true;
-    throw new ToolError("Current location requested. Wait for the device location.");
+    throw new ToolError("Current location needs the user's permission.");
   }
   if (!origin || origin.selection === "gps" && !samePlace(origin.selected, gps)) {
     invalidateRoutes(state);
@@ -230,10 +233,31 @@ async function computeRoute(turn: Turn, baseline: boolean) {
 }
 
 async function nearby(turn: Turn, query: string, point: Coordinate) {
-  const result = await read(turn, "search_nearby_places", {
-    query, ...coordinate(point), limit: 5,
-  }, toolRegistry.definitions.search_nearby_places.outputSchema);
-  return result.candidates;
+  for (const radiusMeters of NEARBY_RADII_METERS) {
+    const result = await read(turn, "search_nearby_places", {
+      query, ...coordinate(point), limit: 5, radiusMeters,
+    }, toolRegistry.definitions.search_nearby_places.outputSchema);
+    if (result.candidates.length) return result.candidates;
+  }
+  return [];
+}
+
+function explicitlyLocated(query: string, location: LocationResult) {
+  // A city or state/province is specific enough to express intentional
+  // long-distance travel. A country alone is too broad to justify a remote
+  // branch of an otherwise local business search.
+  return [location.city, location.state].some(value => queryMentionsCity(query, value));
+}
+
+function geographicallySuitable(
+  query: string, locations: LocationResult[], context: Coordinate | null, strictlyLocal: boolean,
+) {
+  if (!context) return locations;
+  return locations.filter(location => {
+    if (distanceMeters(context, location) <= MAX_CONTEXT_DISTANCE_METERS) return true;
+    if (explicitlyLocated(query, location)) return true;
+    return !strictlyLocal && ADMINISTRATIVE_RESULTS.has(location.resultType);
+  });
 }
 
 function sampleRoute(route: ComputedRoute) {
@@ -298,6 +322,7 @@ async function lookup(turn: Turn, name: string, field: string) {
   if (!place.selected) {
     turn.budget.progress("locations");
     const generic = isGenericCategoryQuery(place.query);
+    const strictlyLocal = stops.includes(place) || ["nearest", "fastest", "delegate"].includes(place.selection);
     let matches: LocationResult[];
     if (name === "search_along_route") {
       matches = await alongRoute(turn, place);
@@ -306,9 +331,20 @@ async function lookup(turn: Turn, name: string, field: string) {
       matches = await nearby(turn, place.query, context);
     } else {
       if (generic) throw new ToolError("Use search_nearby_places or search_along_route for a category.");
-      const result = await read(turn, "geocode_place", { query: place.query, limit: 5 },
-        toolRegistry.definitions.geocode_place.outputSchema);
-      matches = result.candidates;
+      if (strictlyLocal && context) {
+        matches = await nearby(turn, place.query, context);
+      } else {
+        const result = await read(turn, "geocode_place", {
+          query: place.query, limit: 5, ...(context ? { proximity: coordinate(context) } : {}),
+        }, toolRegistry.definitions.geocode_place.outputSchema);
+        matches = geographicallySuitable(place.query, result.candidates, context, false);
+        // A global geocoder can miss a local branch of a named business. Try
+        // the bounded nearby provider before asking the user for another name.
+        if (!matches.length && context) matches = await nearby(turn, place.query, context);
+      }
+    }
+    if (name !== "search_along_route") {
+      matches = geographicallySuitable(place.query, matches, context, strictlyLocal);
     }
     const unique = dedupeCandidates(matches);
     const relevant = generic ? unique : filterRelevantCandidates(place.query, unique);
@@ -387,9 +423,27 @@ async function evaluate(turn: Turn, alternatives: boolean) {
   if (!state.route || !matchesRoute(state, state.route, stops.map(stop => stop.selected))) {
     throw new ToolError("Compute the current route first.");
   }
-  if (stops.length && state.draft.constraints.some(item => item.type.includes("detour")) &&
-    (!state.baseline || !matchesRoute(state, state.baseline, []))) {
+  if (stops.length && (!state.baseline || !matchesRoute(state, state.baseline, []))) {
     await computeRoute(turn, true);
+  }
+  if (stops.length && state.baseline) {
+    const localJourney = state.baseline.distanceMeters <= 200_000;
+    const excessiveDistance = state.route.distanceMeters - state.baseline.distanceMeters >
+      Math.max(50_000, state.baseline.distanceMeters * 2);
+    const excessiveTime = state.route.durationSeconds - state.baseline.durationSeconds >
+      Math.max(3_600, state.baseline.durationSeconds * 2);
+    const intentional = stops.every(stop => explicitlyLocated(stop.query, stop.selected));
+    if (localJourney && !intentional && (excessiveDistance || excessiveTime)) {
+      const unsuitable = stops.find(stop => !explicitlyLocated(stop.query, stop.selected));
+      if (unsuitable) {
+        const selectedId = unsuitable.selected.id;
+        const draftStop = state.draft.stops.find(stop => stop.id === unsuitable.id)!;
+        draftStop.selected = null;
+        draftStop.candidates = draftStop.candidates.filter(candidate => candidate.location.id !== selectedId);
+      }
+      invalidateEvidence(state);
+      throw new ToolError("That stop is too far from this local journey. Search for a closer match.");
+    }
   }
   const plans: RoutePlan[] = [{ route: state.route!, stops }];
   if (alternatives) await compare(turn, plans);

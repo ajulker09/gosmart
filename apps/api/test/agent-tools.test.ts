@@ -99,4 +99,65 @@ describe("agent tools", () => {
     turn.budget.cancel();
     await expect(call(turn, "get_current_time")).rejects.toBe(turn.budget.signal.reason);
   });
+
+  it("retries a named business locally and excludes a distant branch", async () => {
+    turn = plan();
+    const origin = { ...place("Downtown St. John's", -52.71), city: "St. John's", country: "Canada" };
+    const remote = { ...place("Tim Hortons, Wasaga Beach", -80.0), name: "Tim Hortons", city: "Wasaga Beach", country: "Canada" };
+    const local = { ...place("Tim Hortons, Torbay Road", -52.72), name: "Tim Hortons", city: "St. John's", country: "Canada" };
+    turn.state.draft.origin!.selected = origin;
+    turn.state.draft.destination = {
+      id: "destination", query: "Tim Hortons", selection: "named", minutes: null,
+      candidates: [], selected: null,
+    };
+    vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([remote]);
+    const nearby = vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockResolvedValue([local]);
+
+    expect(await call(turn, "geocode_place", { field: "destination" })).toMatchObject({
+      ok: true, data: { selected: local.label },
+    });
+    expect(turn.state.draft.destination.candidates.map(candidate => candidate.location.id)).toEqual([local.id]);
+    expect(nearby).toHaveBeenCalledWith("Tim Hortons", expect.objectContaining({ radiusMeters: 5_000 }));
+  });
+
+  it("generalizes nearest-category filtering to another geographic region", async () => {
+    turn = plan();
+    const origin = { ...place("Sydney CBD", 151.21), latitude: -33.87, city: "Sydney", country: "Australia" };
+    const local = { ...place("CBD Pharmacy", 151.215), latitude: -33.87, city: "Sydney", country: "Australia" };
+    const distant = { ...place("Perth Pharmacy", 115.86), latitude: -31.95, city: "Perth", country: "Australia" };
+    turn.state.draft.origin!.selected = origin;
+    turn.state.draft.destination = {
+      id: "destination", query: "pharmacy", selection: "nearest", minutes: null,
+      candidates: [], selected: null,
+    };
+    vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockResolvedValue([distant, local]);
+
+    expect(await call(turn, "search_nearby_places", { field: "destination" })).toMatchObject({ ok: true });
+    expect(turn.state.draft.destination.selected?.id).toBe(local.id);
+    expect(turn.state.draft.destination.candidates.map(candidate => candidate.location.id)).toEqual([local.id]);
+  });
+
+  it("rejects an extreme detour on an ordinary local stop", async () => {
+    turn = plan();
+    turn.state.draft.origin!.selected = place("Home", -52.72);
+    turn.state.draft.destination!.selected = place("Office", -52.70);
+    turn.message = "Add the nearest coffee stop";
+    expect(applyUpdate(turn, {
+      edits: [{ action: "add", field: "stop", query: "coffee", selection: "nearest" }],
+    })).toMatchObject({ ok: true });
+    const stop = turn.state.draft.stops[0]!;
+    stop.selected = place("Remote Coffee", -123.1);
+    stop.candidates = [{ candidateId: stop.selected.id, rank: 1, location: stop.selected, score: 1, distanceMeters: 6_000_000 }];
+    vi.spyOn(routeService, "compute")
+      .mockResolvedValueOnce({ ...route(400_000, true), distanceMeters: 6_418_000 })
+      .mockResolvedValueOnce({ ...route(600, false), distanceMeters: 8_000 });
+
+    expect(await call(turn, "compute_route")).toMatchObject({ ok: true });
+    expect(await call(turn, "evaluate_constraints")).toMatchObject({
+      ok: false, error: expect.stringMatching(/too far/i),
+    });
+    expect(stop.selected).toBeNull();
+    expect(turn.state.route).toBeNull();
+    expect(turn.state.proposal).toBeNull();
+  });
 });

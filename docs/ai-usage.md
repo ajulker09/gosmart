@@ -34,6 +34,10 @@ AI assistance refined the dashboard styling, chat layout and map framing, implem
 
 AI assistance designed the conversation schema and contracts, implemented the backend and frontend through parallel agents, added persistence and isolation tests, ran live browser journeys and documented the results.
 
+## Conversational reliability refinements
+
+AI assistance traced the GPS consent handoff, persisted conversation state, provider search fallbacks, draft invalidation and route evaluation paths. It implemented conversation-scoped fresh GPS reuse, explicit chat consent before browser permission, bounded progressive local search, provider-result distance filtering, direct-route suitability checks, one-answer draft approvals and focused cross-region regression tests. Automated verification used the isolated PostgreSQL test database; no live provider credentials or physical GPS were used for this refinement.
+
 ## Runtime scope
 
 The runtime uses native OpenAI function calls. The model chooses actions and questions from the current draft and verified results. TypeScript authorizes tools, applies edits, evaluates constraints and requires explicit confirmation before saving. The overhaul used AI assistance for the architecture, parallel implementation and testing, verification with live providers and documentation. The project owner retains responsibility for review.

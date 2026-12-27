@@ -107,4 +107,29 @@ describe("AI conversation service", () => {
     expect(response.proposal).toBeNull();
     expect(model.mock.calls.length).toBeLessThanOrEqual(10);
   });
+
+  it("reuses fresh authorized GPS without asking again", async () => {
+    const store = new ConversationStore();
+    const gps = {
+      id: "gps:47.56,-52.71", label: "Current location", latitude: 47.56, longitude: -52.71,
+      resultType: "gps",
+    };
+    const service = new AiChatService(store, scriptedModel(
+      update({ edits: [
+        { action: "set", field: "origin", selection: "gps" },
+        { action: "set", field: "destination", query: "The Rooms" },
+      ] }),
+      call("get_current_location"),
+      reply("Using your current location."),
+    ));
+
+    const response = await service.chat("gps", "u", "Take me to The Rooms", gps, {
+      locationStatus: "resolved", currentLocationCapturedAt: new Date().toISOString(),
+    });
+    expect(response.locationRequest).toBeNull();
+    expect(response.clarificationQuestion).toBeNull();
+    expect(store.get("gps").draft.origin?.selected).toMatchObject({
+      latitude: gps.latitude, longitude: gps.longitude, resultType: "gps",
+    });
+  });
 });

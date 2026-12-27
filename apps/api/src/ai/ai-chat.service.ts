@@ -42,6 +42,9 @@ const ask = z.strictObject({ field: z.string().optional(), question: z.string().
 const present = z.strictObject({ message: z.string().trim().max(1000).optional() });
 const MAX_MODEL_CALLS = 10;
 const MAX_ACTIONS = 24;
+const GPS_CONSENT_QUESTION = "Can I use your current location?";
+const affirmative = /^(?:yes(?:,? please)?|please do|sure(?:,? go ahead)?|okay(?:,? use it)?|ok(?:ay)?|go ahead|do it|use it|you can)[.!\s]*$/i;
+const negative = /^(?:no|no thanks|don['’]?t|do not|not now|use an address)[.!\s]*$/i;
 
 function updateGPS(turn: Turn, location: LocationResult | null, options: ChatRequestOptions) {
   const { state } = turn;
@@ -109,8 +112,7 @@ function unresolved(turn: Turn) {
 
 function finish(turn: Turn, text: string): AiChatResponse {
   if (turn.locationRequest) {
-    turn.state.pending = { field: "origin", question: "May I use your current location?" };
-    return reply(turn, turn.state.pending.question);
+    return reply(turn, text || "Requesting your location from the browser.");
   }
   const place = unresolved(turn);
   if (place && turn.intent !== "general_conversation") {
@@ -128,7 +130,12 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
   let previous: { call: FunctionCall; result: ToolReply }[] = [];
   if (gpsCallId) {
     const call = { id: gpsCallId, name: "get_current_location", args: {} };
-    previous.push({ call, result: await executeTool(turn, call) });
+    const result = await executeTool(turn, call);
+    previous.push({ call, result });
+    if (!result.ok && ["denied", "timeout", "unavailable"].includes(turn.state.gpsStatus)) {
+      setQuestion(turn, "origin", "What starting address should I use?");
+      return reply(turn, turn.state.pending!.question);
+    }
     if (turn.locationRequest) return finish(turn, "");
   }
   let actions = 0;
@@ -188,10 +195,10 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
       const results = await Promise.all(batch.map(item => executeTool(turn, item)));
       turn.budget.remaining();
       results.forEach((result, index) => previous.push({ call: batch[index]!, result }));
-      if (turn.locationRequest) {
-        const response = finish(turn, "");
-        turn.state.pending!.gpsCallId = call.id;
-        return response;
+      const gpsCall = batch.find(item => item.name === "get_current_location");
+      if (gpsCall && turn.state.gpsStatus === "requested") {
+        turn.state.pending = { field: "origin", question: GPS_CONSENT_QUESTION, gpsCallId: gpsCall.id };
+        return reply(turn, GPS_CONSENT_QUESTION);
       }
     }
   }
@@ -236,11 +243,22 @@ export class AiChatService {
       const gpsCallId = options.continuePlanning && state.history.at(-2)?.content === message
         ? state.pending?.gpsCallId : undefined;
       const continuation = Boolean(gpsCallId);
+      const awaitingGpsConsent = !continuation && Boolean(state.pending?.gpsCallId);
+      const consentGranted = awaitingGpsConsent && affirmative.test(message.trim());
+      const consentDeclined = awaitingGpsConsent && negative.test(message.trim());
       const chosen = !continuation && chooseOption(turn, options.optionId);
-      if (continuation || chosen) turn.intent = "clarification";
+      if (continuation || chosen || consentGranted || consentDeclined) turn.intent = "clarification";
       if (continuation) state.pending = null;
       state.status = "planning";
-      const result = chosen && state.proposal && canPropose(state)
+      let result: AiChatResponse;
+      if (consentGranted) {
+        turn.locationRequest = true;
+        result = reply(turn, "Requesting your location from the browser.");
+      } else if (consentDeclined) {
+        state.gpsStatus = "denied";
+        state.pending = { field: "origin", question: "What starting address should I use?" };
+        result = reply(turn, state.pending.question);
+      } else result = chosen && state.proposal && canPropose(state)
         ? reply(turn, "Review this alternative before confirming.", true)
         : await runActions(turn, this.model, gpsCallId);
       budget.remaining();

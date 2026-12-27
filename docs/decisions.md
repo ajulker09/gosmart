@@ -289,3 +289,13 @@ The server validates changes, chooses coordinates from verified state and applie
 Device GPS readings are not stored as current location. Route evidence and proposals keep their 15-minute lifetime, and clock-time requirements are resolved from the moment they were set. Cancelling a turn now leaves the stored proposal in place, which supersedes that part of 032. Switching conversations cancels an in-flight turn. Map changes from chat wait while navigation is active.
 
 **Rationale:** Reusing the existing database and agent state gives durable, isolated conversations without a second store or a change to the planning loop. The trade-off is one snapshot read and one transactional write per turn, and users must delete conversations they no longer want retained.
+
+## 035 — Conversation-scoped GPS and bounded geographic suitability
+
+**Status:** Accepted; supersedes the GPS-retention sentence in decision 034
+
+**Decision:** Retain an authorized GPS coordinate in its owning conversation and reuse it for at most five minutes. Asking in chat records consent intent but never substitutes for browser permission. A missing or stale reading requires the exact chat question “Can I use your current location?”; only an affirmative reply initiates the browser API. Explicit origins always override GPS, and a failed browser request falls back to a starting address.
+
+Ground nearby results in a verified origin or route point. Expand searches through 5 km, 20 km and 50 km radii, enforce the selected radius after every provider fallback, and permit a farther result only when the user explicitly names its geography. Compare routes containing ordinary local stops with the provider-derived direct route and invalidate extreme detours. Do not apply the local-trip guard to an explicitly located stop or an already long-distance base journey.
+
+**Rationale:** Provider proximity is a ranking hint rather than a boundary, so biased global results can still select a namesake thousands of kilometres away. Explicit distance filters and route comparisons separate mathematical constraint feasibility from practical geographic suitability. Conversation-scoped GPS avoids repeated prompts while preserving freshness and browser-controlled permission.

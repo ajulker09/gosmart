@@ -182,7 +182,7 @@ describe("AI chat API integration", () => {
     expect(aiService.next).not.toHaveBeenCalled();
   });
 
-  it("returns structured intent and requests current location when origin is missing", async () => {
+  it("asks for consent before requesting current location when origin is missing", async () => {
     vi.mocked(aiService.next)
       .mockResolvedValueOnce(update({
         edits: [
@@ -199,7 +199,8 @@ describe("AI chat API integration", () => {
       expect.objectContaining({
         message: expect.any(String),
         intent: "plan_trip",
-        locationRequest: { purpose: "origin" },
+        locationRequest: null,
+        clarificationQuestion: "Can I use your current location?",
         tripIntent: expect.objectContaining({
           destination: expect.objectContaining({ query: "Signal Hill" }),
         }),

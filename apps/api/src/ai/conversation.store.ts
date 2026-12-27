@@ -176,8 +176,10 @@ function sanitize(state: PersistedState): PersistedState {
   const { history: _history, ...rest } = state as ConversationState;
   return {
     ...rest,
-    gps: null,
-    gpsStatus: rest.gpsStatus === "resolved" || rest.gpsStatus === "requested" ? "unknown" : rest.gpsStatus,
+    // GPS is conversation-scoped evidence. Keep it so an authorized, fresh
+    // position survives the next turn; freshness is enforced before use.
+    gps: rest.gps,
+    gpsStatus: rest.gpsStatus,
     cache: rest.cache.filter(item => now - item.at < TOOL_CACHE_TTL_MS).slice(-MAX_TOOL_CACHE),
     confirmedTripIds: rest.confirmedTripIds.slice(-MAX_CONFIRMED_TRIPS),
   };

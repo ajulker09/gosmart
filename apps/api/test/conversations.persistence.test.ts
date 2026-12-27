@@ -326,6 +326,8 @@ describe("conversation persistence", () => {
     }];
     state.status = "clarifying";
     state.revision = 3;
+    state.gps = { location: { ...location, id: "gps", resultType: "gps" }, capturedAt: new Date().toISOString() };
+    state.gpsStatus = "resolved";
     await new PrismaConversationStore().commit(session.userId, id, 0, state, { requestId: randomUUID(), messages: pair("Cafe") });
 
     const restarted = new PrismaConversationStore();

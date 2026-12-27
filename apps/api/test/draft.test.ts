@@ -79,6 +79,24 @@ describe("trip draft", () => {
     expect(applyUpdate(turn, { edits: [{ action: "remove", field: turn.state.draft.stops[0]!.id }] }).ok).toBe(false);
   });
 
+  it("applies a pending draft replacement after one affirmative reply", () => {
+    const turn = trip();
+    turn.state.draft.destination = {
+      id: "destination", query: "Old Library", selection: "named", minutes: null,
+      candidates: [], selected: { id: "old", label: "Old Library", latitude: 47, longitude: -52, resultType: "amenity" },
+    };
+    turn.state.route = { geometry: { type: "MultiLineString", coordinates: [[[-52, 47], [-52.1, 47.1]]] }, distanceMeters: 1000, durationSeconds: 300, legs: [{ distanceMeters: 1000, durationSeconds: 300, instructions: [] }] };
+    turn.state.pending = { field: "destination", question: "Replace Old Library with Central Library?" };
+    turn.message = "Yes";
+
+    expect(applyUpdate(turn, {
+      edits: [{ action: "set", field: "destination", query: "Central Library" }],
+    })).toMatchObject({ ok: true });
+    expect(turn.state.draft.destination).toMatchObject({ query: "Central Library", selected: null, candidates: [] });
+    expect(turn.state.route).toBeNull();
+    expect(turn.state.pending).toBeNull();
+  });
+
   it("requires an unambiguous choice and rejects reused IDs", () => {
     const turn = trip();
     const stop = addCandidates(turn);

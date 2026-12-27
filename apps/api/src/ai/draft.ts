@@ -94,6 +94,7 @@ function mentions(message: string, text: string): boolean {
 
 const removal = /\b(remove|drop|skip|delete|forget|cancel|clear|omit|ignore|discard|without|no longer|don['’]?t need|get rid of|take out)\b/i;
 const revision = /\b(change|replace|switch|instead|move|make|update|set|adjust|correct|actually|rather|back to)\b/i;
+const affirmative = /^(?:yes(?:,? please)?|please do|sure(?:,? go ahead)?|okay|ok|go ahead|do it|that(?:'s| is) right|correct|confirmed)[.!\s]*$/i;
 
 const negated = /\b(don['’]?t|do not|never|avoid|no)\s+(?:\w+\s+){0,2}(remove|drop|skip|clear|delete|reset|start|change|replace|relax|reorder|move)\b/i;
 const policies = {
@@ -103,14 +104,15 @@ const policies = {
   along_route: /\b(along|on the way|en route|on my way|detour|on the route)\b/i,
 };
 
-function editPlace(draft: TripDraft, edit: Edit, message: string): string | null {
+function editPlace(draft: TripDraft, edit: Edit, message: string, approvedField: string | null): string | null {
   const { field, action, minutes, after, candidate } = edit;
   const place = placeFor(draft, field);
   const endpoint = field === "origin" || field === "destination";
   const adding = action === "add";
   if (adding ? field !== "stop" : !place && !(endpoint && action === "set")) return "Unknown field. Use a current stop ID.";
   if (edit.selection === "gps" && field !== "origin") return "GPS is only supported for the origin.";
-  if (edit.selection && edit.selection in policies && edit.selection !== place?.selection
+  const approved = approvedField === field && affirmative.test(message.trim());
+  if (edit.selection && edit.selection in policies && edit.selection !== place?.selection && !approved
       && !policies[edit.selection as keyof typeof policies].test(message)) {
     return "Ask the user to select a place or authorize a selection policy.";
   }
@@ -124,7 +126,7 @@ function editPlace(draft: TripDraft, edit: Edit, message: string): string | null
   if (action === "remove" && place) {
     const named = mentions(message, place.query) || mentions(message, place.selected?.name ?? "");
     const role = endpoint ? field : "stop";
-    if (negated.test(message) || !removal.test(message) || (!named && !mentions(message, role))) {
+    if (!approved && (negated.test(message) || !removal.test(message) || (!named && !mentions(message, role)))) {
       return "Ask the user which place to remove.";
     }
     if (endpoint) draft[field] = null;
@@ -178,7 +180,7 @@ function editPlace(draft: TripDraft, edit: Edit, message: string): string | null
   if (!adding && action !== "set") return "Invalid edit.";
   const query = edit.query ?? (edit.selection === "gps" ? "current location" : null);
   if (!query) return "Include a place query.";
-  if (place && query !== place.query && (negated.test(message) || !mentions(message, query) && !revision.test(message))) {
+  if (place && query !== place.query && !approved && (negated.test(message) || !mentions(message, query) && !revision.test(message))) {
     return "Ask before replacing this place.";
   }
   const selection = edit.selection ?? (place?.query === query ? place.selection : "named");
@@ -255,7 +257,7 @@ export function applyUpdate(turn: Turn, args: unknown): ToolReply {
   for (const edit of edits) {
     const entry = edit.action === "duration" && edit.field === "stop" && addedStop
       ? { ...edit, field: addedStop } : edit;
-    const error = editPlace(draft, entry, message);
+    const error = editPlace(draft, entry, message, state.pending?.field ?? null);
     if (error) return { ok: false, error };
     if (edit.action === "add") {
       const index = edit.after ? draft.stops.findIndex(stop => stop.id === edit.after) + 1 : draft.stops.length - 1;

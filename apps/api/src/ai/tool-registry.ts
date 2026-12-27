@@ -39,7 +39,13 @@ const geocodeInput = z.object({
     longitude: z.number().min(-180).max(180),
   }).optional(),
 });
-const nearbyInput = z.object({ query: z.string().trim().min(2).max(200), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), limit: z.number().int().min(1).max(5) });
+const nearbyInput = z.object({
+  query: z.string().trim().min(2).max(200),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  limit: z.number().int().min(1).max(5),
+  radiusMeters: z.number().int().min(1_000).max(50_000).optional(),
+});
 const estimateInput = z.object({ placeName: z.string().trim().min(1).max(500), category: z.string().trim().min(1).max(300), requestedMinutes: z.number().int().min(0).max(10_080).nullable() });
 const estimateOutput = z.object({ estimatedMinutes: z.number().int().nonnegative(), isEstimate: z.boolean(), basis: z.string() });
 const listInput = z.object({ limit: z.number().int().min(1).max(20) });
@@ -97,6 +103,7 @@ const definitions = {
           signal: context.signal,
           limit: input.limit,
           proximity: { latitude: input.latitude, longitude: input.longitude },
+          ...(input.radiusMeters ? { radiusMeters: input.radiusMeters } : {}),
         }),
       };
     },

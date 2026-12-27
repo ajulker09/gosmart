@@ -31,9 +31,19 @@ Rejecting a proposal or receiving a later response without a proposal removes it
 
 Each AI chat is a user-owned `Conversation` with ordered messages and a versioned JSONB agent state. A turn loads that state, runs the existing agent on a working copy and commits the new messages and state together. The AI Chat tab lists, creates, renames and deletes conversations. [Routes](../apps/api/src/conversations/conversations.routes.ts) · [Store](../apps/api/src/ai/conversation.store.ts) · [Chat panel](../apps/web/src/components/dashboard/AiChatPanel.tsx)
 
+## Conversational reliability refinements
+
+Current-location planning now reuses a fresh conversation-scoped GPS reading. Without one, chat asks “Can I use your current location?” and only an affirmative reply starts the browser permission request; browser denial or failure produces a starting-address question. Named origins continue to take precedence over GPS.
+
+Nearby place resolution now biases named geocoding with the verified origin, retries named businesses through bounded local search, expands the radius from 5 km to 20 km and then 50 km, and rejects results outside that boundary unless the user explicitly named their geography. Provider-derived routes with waypoints are compared with the direct journey. Extreme detours on otherwise local trips are invalidated instead of being presented as feasible proposals; explicitly located stops and genuinely long-distance journeys remain supported.
+
+Draft edits preserve stable stop IDs and unrelated requirements while immediately invalidating selected replacements, route evidence, alternatives and map proposals. A stored pending field lets one affirmative reply authorize the exact draft edit that was just questioned. Confirmation remains mandatory only for persistence and consequential changes to confirmed trips.
+
+Focused regressions cover fresh and consented GPS, named business fallback in St. John's, distant-branch exclusion, a pharmacy search in Sydney, affirmative waypoint replacement, stale proposal cleanup and rejection of a 6,418 km local-stop detour. The complete automated results are recorded below.
+
 ## Verification and limits
 
-The current suite passes 157 backend and 79 frontend tests. The persistence report covers the six conversation journeys.
+The current suite passes 162 backend and 79 frontend tests. Type checking and the production build pass. The persistence report covers the six conversation journeys.
 
 At the conversational AI stage:
 
