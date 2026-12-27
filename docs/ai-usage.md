@@ -20,6 +20,8 @@ The project owner remains responsible for reviewing the generated code, understa
 
 ## Stage 13
 
+Stage 13.1 used AI assistance for the browser reproduction, deadline and progress changes, structured clarification controls, validation repairs, regression tests and live verification.
+
 AI assistance profiled the existing planner, implemented the shared deadline and combined structured response, added regression tests, exercised live providers and headless Chrome, and documented the results. The project owner retains responsibility for reviewing these changes and confirming personal contributions.
 
 ## Runtime scope

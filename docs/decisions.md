@@ -246,6 +246,8 @@ Search, directions, route rendering, and planning controls remain outside this s
 
 ## 031 — Combined intent and execution plan with a shared chat budget
 
+Stage 13.1 supersedes the timing and interaction policy below. A 10-second target now measures responsiveness. The configurable planning deadline defaults to 60 seconds. The browser opts into newline-delimited JSON for actual phase changes and a terminal result. Session-scoped choice IDs allow verified selections without repeating model or provider calls. Explicit confirmation remains a separate operation. The [live results](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md) show the cost of allowing slower calls to finish.
+
 Accepted for Stage 13. This supersedes the timing and initial model-call decisions in 028 and 030. One structured response supplies changes and a compact plan. The reducer and plan validator run before execution. The model still chooses tools, dependencies and order. A failed or incomplete plan can trigger two revised plans. GPS and numbered candidate replies reuse pending state. The model receives two recent messages and selected location summaries. The prompt version is explicit.
 
 The Boston baseline spent 5.72 seconds in two model calls and 7.15 seconds on sequential geocodes. The combined call and independent geocoding reduced the first clarification to 4.27 seconds in one later run. Parallel reads use a shared snapshot and merge in plan order. A dependent step waits for a successful prerequisite. The trade-off is that concurrent geocodes lack proximity from another result in the same batch.

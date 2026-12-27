@@ -1,6 +1,6 @@
-# GoSmart implementation through Stage 13
+# GoSmart implementation through Stage 13.1
 
-The application combines a React dashboard, Express API and shared TypeScript contracts. The current implementation is on branch `feature/ai-integration` at code commit `4cf4505`. The [Stage 13 report](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md) records the live runs and outstanding limitations.
+The application combines a React dashboard, Express API and shared TypeScript contracts. The current implementation is on branch `feature/ai-integration` at code commit `c41ee8a`. The [performance report](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md) records the live runs and outstanding limitations.
 
 ## Foundation and product
 
@@ -22,6 +22,12 @@ The deterministic engine evaluates arrival, stop duration, detour, available bud
 Stage 13 combined intent and initial planning, introduced bounded parallel reads, reused pending plans for GPS and numbered choices, added deadline enforcement and cancellation, and replaced detailed chat logging with operational metrics. The browser restores failed requests and lets users search for a destination manually. The implementation retains explicit confirmation and the existing constraint solver.
 
 ## Verification and limits
+
+Stage 13.1 replaced the 9.8-second cutoff with a 10-second target and a configurable 60-second maximum. The browser streams planning phases and supports cancellation. Session-scoped buttons resume stored choices for places, delegation, evaluated alternatives and explicit changes to supported conflicting limits. Typed responses remain available. The validator checks stop identity and route prerequisites. The constraint engine checks verified waypoint order.
+
+On December 27, 2026, the configured Luna model and real Geoapify calls in Chrome produced a London route in 18.94 seconds after a geocode timeout and replan. Toronto GPS and nearby coffee took 5.41 seconds in the browser. The mall and gas trip accepted a typed name and a button without further model calls. A three-stop conflict returned an 88-minute estimate against a 20-minute deadline. Some plans still failed validation after two revisions. The original assessment timeout target remains unmet for slower requests.
+
+The current suite passed 169 backend and 57 frontend tests. Type checks, production builds and Git diff checks passed. The results below describe the earlier Stage 13 run.
 
 The isolated PostgreSQL suite passed 165 backend and 56 frontend tests. Type checks, production build, schema validation and isolated migration status passed. Headless Chrome exercised live OpenAI and Geoapify with emulated GPS, confirmation, History, navigation start and timeout fallback. Physical GPS and full live navigation remain unverified. Provider delays and ambiguous matches can require multiple turns. The database preference, planning-session and evaluation-event tables remain schema-only for these workflows.
 

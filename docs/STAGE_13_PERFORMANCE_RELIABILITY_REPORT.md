@@ -1,5 +1,34 @@
 # Stage 13 — AI performance, reliability and live verification
 
+## Stage 13.1 — December 27, 2026
+
+Code commit `c41ee8a` supersedes the deadline and clarification behavior documented in the historical Stage 13 sections below. Headless Chrome ran against local Vite and Express with an isolated migrated PostgreSQL database, synthetic accounts, emulated Toronto GPS, live OpenAI and live Geoapify. The configured model was `gpt-6-luna` with default reasoning. Stage 13 benchmark scripts explicitly overrode the model to `gpt-5.4-mini`. The example environment still recommends mini. The local model and credentials were retained.
+
+### Reproduction and timing
+
+On the original implementation the London request spent 5.664 seconds in the model and completed four geocodes before HTTP 504 at 9.830 seconds. Chrome recorded 10.034 seconds. A subsequent mall request returned 504 at 9.815 seconds with no completed model or tool trace. The old queue awaited the underlying task even after its budget expired. The new queue releases on the bounded result and checks cancellation before writing state.
+
+The 10-second soft target is recorded as `exceededTarget`. The hard limit is configurable through `AI_PLANNING_TIMEOUT_MS` from 1,000 to 60,000 ms, default 60,000. The browser reads the server limit with a one-second transport allowance. The model ceiling defaults to 60 seconds and remains bounded by the shared budget. Provider limits, retry bounds and rate limits remain in effect. A client can still use ordinary JSON. The browser requests newline-delimited JSON and receives actual phase transitions followed by a terminal status and body. After streaming begins the HTTP status stays 200 and the terminal event carries errors. Cancel and disconnect abort work. Progress is measured separately from task completion.
+
+| Live browser workload | Observed result |
+|---|---|
+| London, Downing Street to Tower Bridge via Westminster Abbey then St Paul’s Cathedral | 18.938 s server, 19.010 s browser. One geocode timeout, one replan, correct ordered stops, 7.1 km. Chrome showed understanding, searching, replanning and routing. |
+| Toronto mall and gas | Initial GPS request 8.181 s, continuation 1.519 s, mall button 0.535 s, gas button 0.532 s. The two selections used zero model calls and produced a 2.2 km proposal. |
+| Toronto nearest coffee | 3.398 s plus 1.842 s GPS continuation, 5.408 s browser total. Nearby search and a 201 m route. |
+| Toronto mall and gas, typed name then button | 10.634 s initial request and 1.422 s GPS continuation. Typing the displayed mall name took 0.509 s and the station button 0.352 s. No extra model calls or repeated searches. |
+| Boston City Hall to Boston Public Library with coffee along the way | Successful runs at 9.570 and 13.991 s. Baseline, three searches, three candidate routes and a cached final route. Selecting an alternative took 3 ms server time with no model or provider calls. Both displayed the same business name, so the final card includes the address. |
+| Downtown Toronto to Pearson Airport via gas, pharmacy and coffee in 20 minutes | One request failed validation after two revisions at 35.065 s. A more explicit ordered request took 13.392 s to clarify the airport and 11.564 s after selection. The proposal showed 31.1 km, 28 minutes driving and 60 minutes of stops. Only the deadline conflicted. |
+
+A separate Boston attempt failed plan validation in 18.844 seconds. A development reload interrupted a typed reply, and the API recorded cancellation. The subsequent typed-name run succeeded. These observations are individual trials across incremental builds. The assessment's 10-second response target remains unmet on slower turns. A progress event does not count as a completed answer.
+
+### Interaction and correctness
+
+The server stores opaque choice IDs with the current authenticated conversation. Cards display provider labels and descriptions, delegation, closest when distances are available, alternative routes and explicit removal of supported conflicting limits. A selected option resumes verified state. Stale IDs return 409. The browser disables earlier cards and blocks simultaneous submissions. A route selection creates a new proposal revision. A conflict action requires an explicit click and reevaluation. Changes and alternatives still require confirmation before persistence. Unstructured questions and conflicts without an actionable option retain typed replies.
+
+The landmark filter now considers distinctive query words separately from locality. Unique waypoint queries can correct a misplaced index. The validator checks dependency order and requires resolved endpoints and stops before final routing. The engine compares verified stop IDs when available, avoiding false conflicts from category labels. Ambiguous names can still require clarification. The model may produce invalid plans and provider data can be incomplete. Physical GPS and every conflict action remain unverified in Chrome.
+
+The full suite passed 169 backend and 57 frontend tests. Type checks, production builds and Git diff checks passed. Existing Vite bundle warnings remain. The browser runs used the configured model and did not alter the local environment.
+
 **2026-12-26 · feature/ai-integration · implementation 4cf4505 · baseline daec724**
 
 ## Executive summary
