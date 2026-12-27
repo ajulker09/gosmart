@@ -1,5 +1,7 @@
 # AI-Assisted Development
 
+AI assistance also covered the wrong-turn simulator, the Geoapify forward routing point, automated regression tests and live Chrome verification of saved trips.
+
 GoSmart is being developed with AI assistance. This record makes that collaboration visible and keeps human review central.
 
 ## Current module

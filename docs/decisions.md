@@ -1,5 +1,15 @@
 # Architectural Decisions
 
+## 032 — Road-following wrong turns
+
+The development simulator requests up to three driving routes using the direction of the upcoming bend to guide the search. It can retry once from a new position if the vehicle has moved past the junction. Search coordinates are hints for the provider. Movement uses the returned polylines. The simulator rejects disconnected legs, a mismatched position or heading, and branches without enough separation for the normal three off-route samples.
+
+The simulator updates its position every 250 ms and checks for deviation once per second. It smooths the heading over a short section of road, limits rotation to 45 degrees per update and preserves progress along the shared approach. Once the paths diverge, the last confirmed progress stays visible until a replacement route arrives.
+
+The reroute starts at the vehicle's current position and includes a point 110 metres ahead on the branch. Geoapify's [routing API](https://apidocs.geoapify.com/docs/routing/routing/) supports `through_stop` to discourage reversing at this point. The backend combines the first two legs so the extra point never counts as a visit. The simulator checks the moving position again before adopting a response. Saved trip updates continue to use the original stop indices.
+
+The routing API supplies paths between requested points. It gives this integration neither a complete list of legal exits at an intersection nor a starting heading parameter. Snapping, short roads, provider delays and missing alternatives can prevent a safe match. The simulator keeps its current road in that case and waits at the end of the available geometry if necessary. The forward point can increase the length of the route.
+
 This file records decisions that shape the project. Update it when a choice has meaningful long-term consequences.
 
 ## 001 — npm workspaces monorepo

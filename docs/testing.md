@@ -1,5 +1,16 @@
 # Testing Strategy
 
+## Wrong-turn verification
+
+Headless Chrome ran the development dashboard against the Express API, isolated PostgreSQL and live Geoapify. Each trip used autocomplete, Directions, Save this trip, the simulator at 120 km/h, Simulate wrong turn and History. The original trip remained associated with the navigation session.
+
+- Toronto, 100 Queen Street West to 220 Yonge Street. The original 385 m drive turned south on Bay Street. The car drove north and turned east on Dundas Street West. The replacement route was about 1.6 km. History showed COMPLETED.
+- Toronto, 100 Queen Street West to Meridian Hall via Royal Bank Plaza. The 1,306 m plan retained the stop in the reroute request. The 2,049 m replacement started on Bay Street and continued through Dundas Street West. The stop appeared as visited and History showed COMPLETED.
+- Boston, 700 to 500 Boylston Street. The vehicle took a side road before the planned Arlington Street turn. Geoapify returned a 780 m route from the moving car via subsequent intersections. The car reached the destination and History showed COMPLETED. Across 148 observed positions, the largest consecutive displacement was 8.34 m and the largest heading change was 46 degrees. The expected step at this speed is 8.33 m per 250 ms.
+- Toronto, City Hall library to Meridian Hall via Royal Bank Plaza. The first branch had already passed when the provider responded. The second search found a connected road and Geoapify supplied a 1,614 m reroute via King Street West. The final run recorded 238 positions, with a maximum step of 8.34 m and a maximum heading change of 45 degrees. History showed the visited stop and completed trip.
+
+An earlier Boston attempt from Congress Street found no matching branch and continued on the original road. Provider snapping and latency can change the outcome. See [decision 032](decisions.md#032--road-following-wrong-turns) for the limits. Automated tests also cover a delayed response, a reversed path, disconnected legs and the distinction between a forward point and an actual stop.
+
 GoSmart uses Vitest for all test execution, Supertest for Express integration tests, Testing Library with jsdom for React behavior, and a real isolated PostgreSQL 17 database for Prisma integration tests.
 
 ## Isolation
