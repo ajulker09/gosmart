@@ -4,6 +4,7 @@ import type { ComputedRoute, SavedTrip, TripProposal, TripProposalStop } from "@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "../features/auth/AuthContext";
 import { DashboardPage } from "../pages/DashboardPage";
+import { CHAT_URL, CONVERSATION_ID, withConversations } from "./conversation.mock";
 import { Map } from "./maplibre.mock";
 
 function place(id: string, name: string, latitude: number): TripProposalStop {
@@ -80,16 +81,16 @@ type Handler = () => Response | Promise<Response>;
 
 function installApi(chat: Handler[], overrides: { reject?: Handler; route?: Handler } = {}) {
   const calls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>((input) => {
+  vi.stubGlobal("fetch", withConversations(vi.fn<typeof fetch>((input) => {
     const url = String(input);
     calls.push(url);
-    if (url === "/api/ai/chat") return Promise.resolve(chat.shift()!());
-    if (url.endsWith("/reject")) return Promise.resolve(overrides.reject?.() ?? new Response(null, { status: 204 }));
+    if (url === CHAT_URL) return Promise.resolve(chat.shift()!());
+    if (url.endsWith("/reject")) return Promise.resolve(overrides.reject?.() ?? Response.json({ conversationRevision: 2 }));
     if (url.endsWith("/confirm")) return Promise.resolve(Response.json({ trip: confirmedTrip, proposalId: "p", revision: 1 }, { status: 201 }));
     if (url === "/api/trips") return Promise.resolve(Response.json({ trips: [confirmedTrip] }));
     if (url === "/api/routes/compute") return Promise.resolve(overrides.route?.() ?? Response.json({ route: confirmedRoute }));
     return Promise.reject(new Error(`Unexpected request: ${url}`));
-  }));
+  })));
   return calls;
 }
 
@@ -122,7 +123,7 @@ function hasRoute() {
 
 async function send(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.click(screen.getByRole("tab", { name: "AI Chat" }));
-  await user.type(screen.getByRole("textbox", { name: "Message GoSmart" }), text);
+  await user.type(await screen.findByRole("textbox", { name: "Message GoSmart" }), text);
   await user.click(screen.getByRole("button", { name: "Send message" }));
 }
 
@@ -160,7 +161,7 @@ describe("trip proposal cleanup", () => {
     await user.click(screen.getByRole("button", { name: "Reject" }));
     expectCleared();
     expect(featureCount("gosmart-origin")).toBe(0);
-    await waitFor(() => expect(calls).toContain(`/api/ai/proposals/${proposal().proposalId}/reject`));
+    await waitFor(() => expect(calls).toContain(`/api/conversations/${CONVERSATION_ID}/proposals/${proposal().proposalId}/reject`));
   });
 
   it("still clears a proposal the server has already dropped and ignores a repeated copy", async () => {
@@ -207,13 +208,13 @@ describe("trip proposal cleanup", () => {
     expect(screen.getByRole("combobox", { name: "Destination" })).toHaveValue("Harbour");
   });
 
-  it("discards the pending proposal when planning is cancelled and ignores the late response", async () => {
+  it("keeps the pending proposal when planning is cancelled and ignores the late response", async () => {
     let finish: ((response: Response) => void) | undefined;
     const late = proposal({ revision: 2, destination: library });
     const calls = installApi([
       () => chatReply(proposal()),
       () => new Promise<Response>((resolve) => { finish = resolve; }),
-      () => chatReply(late, "general_conversation"),
+      () => chatReply(proposal(), "general_conversation"),
     ]);
     const user = userEvent.setup();
     renderDashboard();
@@ -222,17 +223,19 @@ describe("trip proposal cleanup", () => {
     await send(user, "Change destination");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Planning cancelled");
-    expectCleared();
+    expect(screen.getByRole("region", { name: "AI trip proposal" })).toBeVisible();
+    expect(directions().getByText("Drive to Airport")).toBeInTheDocument();
 
     await act(async () => { finish?.(chatReply(late, "modify_trip")); });
-    expectCleared();
     expect(screen.queryByText("Review revision 2 to Library.")).not.toBeInTheDocument();
-    await waitFor(() => expect(calls.filter((url) => url.endsWith("/reject"))).toHaveLength(2));
+    expect(directions().getByText("Drive to Airport")).toBeInTheDocument();
+    expect(calls.filter((url) => url.endsWith("/reject"))).toHaveLength(0);
 
     await user.clear(screen.getByRole("textbox", { name: "Message GoSmart" }));
     await send(user, "Thanks");
-    await screen.findByText("Review revision 2 to Library.");
-    expectCleared();
+    await waitFor(() => expect(screen.getAllByText("Review revision 1 to Airport.")).toHaveLength(2));
+    expect(screen.getByRole("region", { name: "AI trip proposal" })).toBeVisible();
+    expect(calls.filter((url) => url.endsWith("/reject"))).toHaveLength(0);
   });
 
   it("clears the preview when a later response no longer includes a proposal", async () => {
@@ -304,6 +307,24 @@ describe("trip proposal cleanup", () => {
     expect(await screen.findByText("Drive to Harbour")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "AI Chat" }));
     expect(screen.queryByRole("region", { name: "AI trip proposal" })).not.toBeInTheDocument();
+  });
+
+  it("defers a proposal that arrives during navigation until navigation ends", async () => {
+    installApi([() => chatReply(proposal())]);
+    const user = userEvent.setup();
+    renderDashboard();
+    await reopenConfirmedTrip(user);
+    expect(await screen.findByText("Drive to Harbour")).toBeVisible();
+    await user.click(screen.getByLabelText("Development driving simulator"));
+    await user.click(screen.getByRole("button", { name: "Start navigation" }));
+    await screen.findByRole("button", { name: "End navigation" });
+
+    await send(user, "Plan to the airport");
+    expect(await screen.findByText("The map will update after navigation ends.")).toBeVisible();
+    expect(directions().queryByText("Drive to Airport")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Directions" }));
+    await user.click(screen.getByRole("button", { name: "End navigation" }));
+    expect(await screen.findByText("Drive to Airport")).toBeVisible();
   });
 
   it("dismisses the proposal when the user edits the route manually", async () => {

@@ -9,7 +9,7 @@ Branch `feature/conversation-persistence` from `a9ccf3c` on `feature/conversatio
 - [x] 3. Persistent AI state integration
 - [x] 4. Context management
 - [x] 5. Conversation restoration
-- [ ] 6. Frontend conversation management
+- [x] 6. Frontend conversation management
 - [ ] 7. Reliability, security and performance
 - [ ] 8. Verification
 - [ ] 9. Cleanup and documentation
@@ -48,3 +48,7 @@ A stale revision or duplicate `requestId` returns 409 with `code: "conversation_
 ## 2–5. Backend
 
 `/api/conversations` replaces `/api/ai`. Each turn loads an owned snapshot, runs the existing agent and commits messages and state in one revision-checked transaction. Stale route evidence is dropped on resume while the draft and clarification choices remain. API tests pass.
+
+## 6. Frontend
+
+`ConversationBar` manages conversations and each switch mounts a new `ConversationSession`. Map updates wait while navigation is active. Web tests pass.

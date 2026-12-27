@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComputedRoute, LocationResult, SavedTrip, TripProposal, TripStatus, TripStopInput } from "@gosmart/shared";
+import type { ChatLocationPayload } from "../api/ai";
 import { reverseGeocode } from "../api/places";
 import { computeRoute } from "../api/routes";
 import { MapView } from "../components/map/MapView";
@@ -74,7 +75,10 @@ export function DashboardPage() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [origin, setOrigin] = useState<SelectedLocation | null>(null);
-  const [gpsLocation, setGpsLocation] = useState<LocationResult | null>(null);
+  const [gpsLocation, setGpsLocation] = useState<ChatLocationPayload | null>(null);
+  const [mapDeferred, setMapDeferred] = useState(false);
+  const mapDeferredRef = useRef(false);
+  const chatMapRef = useRef<{ proposal: TripProposal | null; trip: SavedTrip | null }>({ proposal: null, trip: null });
   const [manualQuery, setManualQuery] = useState("");
   const [destination, setDestination] = useState<LocationResult | null>(null);
   const [waypoints, setWaypoints] = useState<WaypointSelection[]>([]);
@@ -160,6 +164,10 @@ export function DashboardPage() {
     onStopReached: (_waypoint, waypointIndex) => void persistReachedStop(waypointIndex),
     onRouteChange: setRoute,
   });
+  const navigatingRef = useRef(false);
+  useLayoutEffect(() => {
+    navigatingRef.current = navigation.isActive;
+  }, [navigation.isActive]);
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -173,13 +181,24 @@ export function DashboardPage() {
     }
   }
 
+  function deferMap(deferred: boolean) {
+    mapDeferredRef.current = deferred;
+    setMapDeferred(deferred);
+  }
+
   function dismissProposalPreview() {
     previewRef.current = null;
+    chatMapRef.current = { proposal: null, trip: null };
+    deferMap(false);
     dismissChatProposalRef.current?.();
   }
 
   function invalidateRoute() {
-    if (previewRef.current) dismissProposalPreview();
+    if (previewRef.current || (mapDeferredRef.current && chatMapRef.current.proposal)) dismissProposalPreview();
+    else {
+      chatMapRef.current = { ...chatMapRef.current, trip: null };
+      if (mapDeferredRef.current) deferMap(false);
+    }
     navigation.stop();
     routeRequestRef.current += 1;
     setRoute(null);
@@ -220,6 +239,7 @@ export function DashboardPage() {
         latitude: position.latitude,
         longitude: position.longitude,
         resultType: "gps",
+        capturedAt: new Date().toISOString(),
       });
     }
 
@@ -373,10 +393,19 @@ export function DashboardPage() {
   }
 
   function handleAiProposal(proposal: TripProposal | null) {
+    chatMapRef.current = { ...chatMapRef.current, proposal };
+    if (navigatingRef.current) {
+      if (proposal || previewRef.current || mapDeferredRef.current) deferMap(true);
+      return;
+    }
     if (!proposal) {
       clearProposalPreview();
       return;
     }
+    showProposalPreview(proposal);
+  }
+
+  function showProposalPreview(proposal: TripProposal, base?: ConfirmedTripSnapshot) {
     const key = `${proposal.proposalId}:${proposal.revision}`;
     const current = previewRef.current;
     if (current?.key === key) return;
@@ -387,8 +416,8 @@ export function DashboardPage() {
       : {
           key,
           interruptedRequestId: routeRequestRef.current,
-          previousOrigin: origin,
-          confirmed: confirmedTrip && origin && destination
+          previousOrigin: base?.origin ?? origin,
+          confirmed: base ?? (confirmedTrip && origin && destination
             ? {
                 trip: confirmedTrip,
                 origin,
@@ -399,7 +428,7 @@ export function DashboardPage() {
                 routeError,
                 confirmationKey: confirmationKeyRef.current,
               }
-            : null,
+            : null),
         };
 
     navigation.stop();
@@ -417,11 +446,61 @@ export function DashboardPage() {
   }
 
   function handleAiTripConfirmed(trip: SavedTrip) {
+    chatMapRef.current = { proposal: null, trip };
+    if (navigatingRef.current) {
+      deferMap(true);
+      return;
+    }
     if (!previewRef.current) return;
     previewRef.current = null;
     rememberSavedTrip(trip);
     setTripError(null);
   }
+
+  function handleConversationLeave() {
+    const hadDeferred = mapDeferredRef.current;
+    chatMapRef.current = { proposal: null, trip: null };
+    if (navigatingRef.current) {
+      if (previewRef.current || hadDeferred) deferMap(true);
+      return;
+    }
+    clearProposalPreview();
+  }
+
+  function handleConversationRestore(proposal: TripProposal | null, trip: SavedTrip | null) {
+    chatMapRef.current = { proposal, trip };
+    if (navigatingRef.current) {
+      deferMap(true);
+      return;
+    }
+    applyChatMap();
+  }
+
+  function applyChatMap() {
+    const { proposal, trip } = chatMapRef.current;
+    const preview = previewRef.current;
+    if (trip) {
+      if (preview) {
+        previewRef.current = null;
+        setRoute(null);
+      }
+      const shown = !preview && savedTripRef.current?.tripId === trip.tripId ? null : showSavedTrip(trip);
+      if (proposal) showProposalPreview(proposal, shown ?? undefined);
+      return;
+    }
+    if (!proposal) {
+      clearProposalPreview();
+      return;
+    }
+    showProposalPreview(proposal);
+  }
+
+  useEffect(() => {
+    if (navigation.isActive || !mapDeferredRef.current) return;
+    deferMap(false);
+    applyChatMap();
+    // Apply the latest chat map state once navigation has ended.
+  }, [navigation.isActive]);
 
   async function handleSaveTrip() {
     if (!route || !origin || !destination || waypoints.some(({ location }) => !location)) return;
@@ -489,7 +568,7 @@ export function DashboardPage() {
     }
   }
 
-  async function handleReopenTrip(trip: SavedTrip) {
+  function showSavedTrip(trip: SavedTrip): ConfirmedTripSnapshot | null {
     const locations = trip.stops.map<LocationResult>((stop) => ({
       id: stop.providerPlaceId ?? stop.stopId,
       label: stop.address ?? stop.name,
@@ -500,13 +579,11 @@ export function DashboardPage() {
     }));
     const nextOrigin = locations[0];
     const nextDestination = locations.at(-1);
-    if (!nextOrigin || !nextDestination) return;
+    if (!nextOrigin || !nextDestination) return null;
     const nextWaypoints = locations.slice(1, -1).map((location, index) => ({
       id: `history-waypoint-${index}`,
       location,
     }));
-    if (previewRef.current) setRoute(null);
-    dismissProposalPreview();
     navigation.stop();
     setManualQuery("");
     setOrigin(nextOrigin);
@@ -514,9 +591,20 @@ export function DashboardPage() {
     setWaypoints(nextWaypoints);
     rememberSavedTrip(trip);
     setTripError(null);
+    void loadSavedTripRoute(nextOrigin, nextDestination, nextWaypoints);
+    return {
+      trip, origin: nextOrigin, destination: nextDestination, waypoints: nextWaypoints, route: null,
+      routeStatus: "loading", routeError: null, confirmationKey: confirmationKeyRef.current,
+    };
+  }
+
+  function handleReopenTrip(trip: SavedTrip) {
+    if (!trip.stops.length) return;
+    if (previewRef.current) setRoute(null);
+    dismissProposalPreview();
+    showSavedTrip(trip);
     setHistoryOpen(false);
     setActiveTab("directions");
-    await loadSavedTripRoute(nextOrigin, nextDestination, nextWaypoints);
   }
 
   const tabClass = (tab: "chat" | "directions") =>
@@ -560,8 +648,9 @@ export function DashboardPage() {
               onDelete={(tripId) => {
                 if (savedTripRef.current?.tripId === tripId) rememberSavedTrip(null);
                 if (previewRef.current?.confirmed?.trip.tripId === tripId) previewRef.current.confirmed = null;
+                if (chatMapRef.current.trip?.tripId === tripId) chatMapRef.current = { ...chatMapRef.current, trip: null };
               }}
-              onReopen={(trip) => void handleReopenTrip(trip)}
+              onReopen={handleReopenTrip}
             />
           ) : null}
           <div hidden={historyOpen} className={historyOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
@@ -609,7 +698,12 @@ export function DashboardPage() {
                 className="h-full"
               >
                 <AiChatPanel
+                  key={user?.userId}
+                  {...(user ? { userId: user.userId } : {})}
                   currentLocation={gpsLocation}
+                  mapDeferred={mapDeferred}
+                  onConversationRestore={handleConversationRestore}
+                  onConversationLeave={handleConversationLeave}
                   dismissalRef={dismissChatProposalRef}
                   onProposalChange={handleAiProposal}
                   onDirections={(query) => {
