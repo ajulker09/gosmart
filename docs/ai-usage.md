@@ -26,6 +26,10 @@ Stage 13.1 used AI assistance for the browser reproduction, deadline and progres
 
 AI assistance profiled the existing planner, implemented the shared deadline and combined structured response, added regression tests, exercised live providers and headless Chrome, and documented the results. The project owner retains responsibility for reviewing these changes and confirming personal contributions.
 
+## Interface polish and proposal cleanup
+
+AI assistance refined the dashboard styling, chat layout and map framing, implemented cleanup of rejected and cancelled trip proposals, added regression tests, and verified the interface in the browser at desktop and mobile sizes.
+
 ## Runtime scope
 
 The runtime AI integration extracts structured trip intent, including whether a destination is explicit, ambiguous, generic, delegated, or governed by a selection criterion, and whether a requirement is a hard constraint or a soft preference. OpenAI then produces a schema-constrained execution plan that selects allowlisted tools, order, dependencies, and whether clarification is required. TypeScript validates and executes that plan, reuses stored candidates and current-location handling, presents verified options when a preference is unresolved, evaluates constraints with provider-derived routes, and asks the model to replan after structured tool or conflict feedback. Pending proposals require explicit application-side confirmation before persistence. Violated hard constraints cannot be confirmed, and unknown hard constraints require acknowledgement. It does not persist conversations, claim globally optimal routes, invent prices or accessibility, use vector storage, or let the model authorize writes.

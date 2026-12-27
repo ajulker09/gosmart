@@ -1,9 +1,16 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.05);
+  --shadow-float: 0 1px 2px rgb(15 23 42 / 0.08), 0 4px 14px rgb(15 23 42 / 0.1);
+  --shadow-popover: 0 2px 4px rgb(15 23 42 / 0.06), 0 12px 28px rgb(15 23 42 / 0.12);
+}
+
 :root {
-  font-family: Roboto, Arial, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
   color: #0f172a;
-  background: #f8fafc;
+  background: #f1f5f9;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -16,12 +23,105 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-button,
-input {
-  font: inherit;
+@layer base {
+  button,
+  input {
+    font: inherit;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed;
+  }
+
+  .btn-primary {
+    @apply bg-blue-600 text-white shadow-xs hover:bg-blue-700 active:bg-blue-800 disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none;
+  }
+
+  .btn-secondary {
+    @apply border border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 disabled:text-slate-400 disabled:hover:bg-white;
+  }
+
+  .btn-ghost {
+    @apply text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:text-slate-400;
+  }
+
+  .field {
+    @apply w-full rounded-lg border border-slate-200 bg-white text-sm text-slate-900 shadow-xs outline-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-600 focus:ring-3 focus:ring-blue-100;
+  }
+
+  .card {
+    @apply rounded-xl border border-slate-200 bg-white shadow-card;
+  }
+
+  .alert-error {
+    @apply rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm leading-5 text-red-700;
+  }
+
+  .spinner {
+    @apply inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent;
+  }
 }
 
 ::selection {
   color: #172554;
   background: #bfdbfe;
+}
+
+.gosmart-map .maplibregl-map {
+  font-family: var(--font-sans);
+}
+
+.gosmart-map .maplibregl-ctrl-top-right .gosmart-map .maplibregl-ctrl {
+  margin: 12px 12px 0 0;
+}
+
+.gosmart-map .maplibregl-ctrl-group {
+  overflow: hidden;
+  border: 1px solid rgb(226 232 240);
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+}
+
+.gosmart-map .maplibregl-ctrl-group button {
+  width: 34px;
+  height: 34px;
+}
+
+.gosmart-map .maplibregl-ctrl-group button + button {
+  border-top: 1px solid rgb(226 232 240);
+}
+
+.gosmart-map .maplibregl-ctrl-bottom-left .gosmart-map .maplibregl-ctrl {
+  margin: 0 0 12px 12px;
+}
+
+.gosmart-map .maplibregl-ctrl-scale {
+  border-color: rgb(71 85 105);
+  background: rgb(255 255 255 / 0.85);
+  color: rgb(51 65 85);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+@media (max-width: 639px) {
+  .gosmart-map .maplibregl-ctrl-bottom-left .maplibregl-ctrl {
+    margin: 0 0 54px 10px;
+  }
+
+  .gosmart-map .maplibregl-ctrl-attrib {
+    font-size: 10px;
+    line-height: 1.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 1.6s;
+  }
 }

@@ -265,3 +265,11 @@ The Boston baseline spent 5.72 seconds in two model calls and 7.15 seconds on se
 The 9.8-second budget starts after authentication and request validation. It covers queueing, model calls, tools, evaluation and response preparation. The browser allows 10 seconds per fetch. Disconnect and deadline abort upstream work. A bounded checkpoint preserves validated intent and completed results before expiry. The server checks the budget before state writes. A fresh request is necessary for continuation. The application gives a clarification, a location request, a proposal or an actionable fallback without background planning.
 
 The server limits chat to 20 requests per user and 60 per IP per minute, one active request per user and eight per process. Development diagnostics use an explicit performance field list. The model receives trip context and provider labels for reasoning. Logs exclude those fields. The same-process cache and rate limits suit the current single-process deployment. See the [performance report](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md).
+
+## 032 — Proposal previews are reversible on the dashboard
+
+**Status:** Accepted
+
+**Decision:** The dashboard treats an AI proposal as a temporary preview. When the first proposal appears, it records the previously displayed saved trip, if any. Replacement proposals keep that record. Discarding the preview restores the saved trip or clears the route. Rejection clears the preview immediately and releases the server proposal in the background before the next chat request. Cancelling an in-progress planning request also discards a pending proposal, because the server may already have replaced it. The chat remembers settled proposal revisions and ignores late or repeated responses for them.
+
+**Rationale:** The preview previously overwrote the displayed trip and stayed on the map after rejection. Keeping this lifecycle in the browser fixes the stale state without changing the planning architecture.

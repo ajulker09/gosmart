@@ -222,14 +222,14 @@ function showRoute(map: Map, route: ComputedRoute, fitToRoute: boolean) {
       type: "line",
       source: ROUTE_SOURCE_ID,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#ffffff", "line-opacity": 0.9, "line-width": 8 },
+      paint: { "line-color": "#ffffff", "line-opacity": 0.95, "line-width": 9 },
     });
     map.addLayer({
       id: ROUTE_LINE_LAYER_ID,
       type: "line",
       source: ROUTE_SOURCE_ID,
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#2563eb", "line-opacity": 0.9, "line-width": 5 },
+      paint: { "line-color": "#2563eb", "line-opacity": 1, "line-width": 5.5 },
     });
   }
 
@@ -503,28 +503,28 @@ export function MapView({
   return (
     <section
       aria-label="Map of St. John's, Newfoundland"
-      className={`relative overflow-hidden bg-slate-100 ${className}`}
+      className={`gosmart-map relative overflow-hidden bg-slate-100 ${className}`}
     >
       <div className="absolute inset-0">
         <div ref={containerRef} className="h-full w-full" />
       </div>
 
       {status === "ready" ? (
-        <div className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2">
-          <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+        <div className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
+          <div className="inline-flex overflow-hidden rounded-[10px] border border-slate-200 bg-white shadow-float">
             <button
               type="button"
               onClick={handleMyLocation}
               disabled={locationStatus === "locating"}
-              className="inline-flex min-h-11 items-center gap-2 px-3.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:text-slate-400"
+              className="inline-flex h-9 items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:text-slate-400 sm:px-3"
             >
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className={`h-5 w-5 ${locationStatus === "locating" ? "animate-spin" : "text-blue-600"}`}
+                className={`h-4 w-4 shrink-0 ${locationStatus === "locating" ? "animate-spin" : "text-blue-600"}`}
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
@@ -536,15 +536,17 @@ export function MapView({
             <button
               type="button"
               onClick={handleManualSelection}
-              className="inline-flex min-h-11 items-center gap-2 border-l border-slate-200 px-3.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+              className={`inline-flex h-9 items-center gap-1.5 border-l border-slate-200 px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 sm:px-3 ${
+                locationStatus === "manual" ? "bg-blue-50 text-blue-700 hover:bg-blue-100" : "text-slate-700 hover:bg-slate-50"
+              }`}
             >
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                className="h-5 w-5 text-blue-600"
+                className="h-4 w-4 shrink-0 text-blue-600"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
@@ -558,7 +560,7 @@ export function MapView({
           {locationMessage ? (
             <p
               role={locationStatus === "error" ? "alert" : "status"}
-              className={`max-w-sm rounded-lg border bg-white px-3 py-2 text-sm leading-5 shadow-sm ${
+              className={`max-w-xs rounded-[10px] border bg-white px-3 py-2 text-[13px] leading-5 shadow-float ${
                 locationStatus === "error"
                   ? "border-red-200 text-red-700"
                   : "border-slate-200 text-slate-700"
@@ -574,10 +576,10 @@ export function MapView({
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <div
             role="alert"
-            className="max-w-md rounded-lg border border-amber-200 bg-white p-5 text-center shadow-sm"
+            className="card max-w-md p-5 text-center"
           >
-            <h2 className="font-semibold text-slate-900">Map unavailable</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
+            <h2 className="text-sm font-semibold text-slate-900">Map unavailable</h2>
+            <p className="mt-1.5 text-sm leading-6 text-slate-600">
               Add VITE_GEOAPIFY_MAP_API_KEY to the root .env file, then restart
               the frontend development server.
             </p>
@@ -586,18 +588,19 @@ export function MapView({
       ) : status === "loading" ? (
         <div
           role="status"
-          className="absolute inset-0 flex items-center justify-center bg-slate-100/90 text-sm font-medium text-slate-600"
+          className="absolute inset-0 flex items-center justify-center gap-2.5 bg-slate-100/90 text-sm font-medium text-slate-600"
         >
+          <span aria-hidden="true" className="spinner text-blue-600" />
           Loading map…
         </div>
       ) : status === "error" ? (
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <div
             role="alert"
-            className="max-w-md rounded-lg border border-red-200 bg-white p-5 text-center shadow-sm"
+            className="card max-w-md p-5 text-center"
           >
-            <h2 className="font-semibold text-slate-900">Map couldn't load</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
+            <h2 className="text-sm font-semibold text-slate-900">Map couldn't load</h2>
+            <p className="mt-1.5 text-sm leading-6 text-slate-600">
               Check the map credentials and network connection, then refresh
               the page.
             </p>

@@ -1,23 +1,10 @@
 import type { ComputedRoute } from "@gosmart/shared";
-
-function formatDistance(metres: number) {
-  return metres < 1_000
-    ? `${Math.round(metres)} m`
-    : `${(metres / 1_000).toFixed(1)} km`;
-}
-
-function formatDuration(seconds: number) {
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return remainder ? `${hours} hr ${remainder} min` : `${hours} hr`;
-}
+import { formatDistance, formatDuration } from "./routeFormat";
 
 export function RouteSummary({
   route,
-  className = "mt-4 rounded-xl border border-slate-200 bg-white shadow-sm",
-  instructionsClassName = "max-h-72 overflow-y-auto p-4",
+  className = "mt-4 rounded-xl border border-slate-200 bg-white shadow-card",
+  instructionsClassName = "max-h-72 overflow-y-auto px-4 pb-4",
 }: {
   route: ComputedRoute;
   className?: string;
@@ -25,32 +12,33 @@ export function RouteSummary({
 }) {
   return (
     <section aria-label="Route directions" className={className}>
-      <div className="flex gap-6 border-b border-slate-200 px-4 py-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Distance</p>
-          <p className="mt-0.5 font-semibold text-slate-900">{formatDistance(route.distanceMeters)}</p>
+      <div className="grid grid-cols-2 gap-2 p-4">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <p className="text-xs font-medium text-slate-500">Distance</p>
+          <p className="mt-0.5 text-lg leading-6 font-semibold tracking-tight text-slate-900 tabular-nums">{formatDistance(route.distanceMeters)}</p>
         </div>
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Estimated time</p>
-          <p className="mt-0.5 font-semibold text-slate-900">{formatDuration(route.durationSeconds)}</p>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+          <p className="text-xs font-medium text-slate-500">Estimated time</p>
+          <p className="mt-0.5 text-lg leading-6 font-semibold tracking-tight text-slate-900 tabular-nums">{formatDuration(route.durationSeconds)}</p>
         </div>
       </div>
       <div className={instructionsClassName}>
-        <h2 className="font-semibold text-slate-900">Directions</h2>
-        <ol className="mt-3 space-y-4">
+        <h2 className="text-sm font-semibold text-slate-900">Directions</h2>
+        <ol className="mt-3">
           {route.legs.flatMap((leg, legIndex) =>
             leg.instructions.map((instruction, instructionIndex) => (
-              <li key={`${legIndex}-${instructionIndex}`} className="flex gap-3 text-sm">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-semibold text-blue-700">
+              <li key={`${legIndex}-${instructionIndex}`} className="group relative flex gap-3 pb-4 text-sm last:pb-0">
+                <span aria-hidden="true" className="absolute top-6 bottom-0 left-3 w-px bg-slate-200 group-last:hidden" />
+                <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[11px] font-semibold text-slate-600 tabular-nums">
                   {route.legs
                     .slice(0, legIndex)
                     .reduce((count, item) => count + item.instructions.length, 0) +
                     instructionIndex +
                     1}
                 </span>
-                <div>
-                  <p className="text-slate-800">{instruction.text}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{formatDistance(instruction.distanceMeters)}</p>
+                <div className="min-w-0 pt-0.5">
+                  <p className="leading-5 text-slate-800">{instruction.text}</p>
+                  <p className="mt-0.5 text-xs text-slate-500 tabular-nums">{formatDistance(instruction.distanceMeters)}</p>
                 </div>
               </li>
             )),

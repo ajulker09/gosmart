@@ -1,7 +1,9 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { ClarificationOption, PlanningPhase, LocationResult, SavedTrip, TripProposal } from "@gosmart/shared";
+import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
+import type { AiChatResponse, ClarificationOption, PlanningPhase, LocationResult, SavedTrip, TripProposal } from "@gosmart/shared";
 import { confirmProposal, rejectProposal, sendChatMessage, type ChatLocationPayload } from "../../api/ai";
+import { ApiError } from "../../api/auth";
 import { requestBrowserLocation } from "../map/geolocation";
+import { TripProposalActions, TripProposalCard } from "./TripProposalCard";
 
 const progressText: Record<PlanningPhase, string> = {
   understanding: "Understanding your request…",
@@ -11,7 +13,15 @@ const progressText: Record<PlanningPhase, string> = {
   replanning: "Revising the plan…",
 };
 
-const icons = { place: "⌖", closest: "◎", delegate: "✦", route: "↗", conflict: "⚠" };
+const optionIcons: Record<ClarificationOption["kind"], string> = {
+  place: "M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21Zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  closest: "M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
+  delegate: "M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2Z",
+  route: "M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 17h7a3 3 0 0 0 0-6H9a2 2 0 0 1 0-4h7",
+  conflict: "M12 4 2.5 20h19L12 4ZM12 10v4M12 17h.01",
+};
+
+const planningIntents = new Set(["plan_trip", "modify_trip", "clarification"]);
 
 interface ChatMessage {
   options?: ClarificationOption[];
@@ -20,17 +30,8 @@ interface ChatMessage {
   text: string;
 }
 
-function formatProposalClock(iso: string, timeZone?: string | null): string {
-  const date = new Date(iso);
-  try {
-    return new Intl.DateTimeFormat([], {
-      ...(timeZone ? { timeZone } : {}),
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(date);
-  } catch {
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  }
+function proposalKey(proposal: TripProposal) {
+  return `${proposal.proposalId}:${proposal.revision}`;
 }
 
 function toChatLocation(
@@ -48,33 +49,60 @@ function toChatLocation(
   };
 }
 
-export function AiChatPanel({ currentLocation = null, onProposalChange = () => undefined, onTripConfirmed = () => undefined, onDirections }: {
+export function AiChatPanel({ currentLocation = null, onProposalChange = () => undefined, onTripConfirmed = () => undefined, onDirections, dismissalRef }: {
   onDirections?: (query: string) => void;
   currentLocation?: LocationResult | null;
   onProposalChange?: (proposal: TripProposal | null) => void;
   onTripConfirmed?: (trip: SavedTrip) => void;
+  dismissalRef?: RefObject<(() => void) | null>;
 } = {}) {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [progress, setProgress] = useState<PlanningPhase | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const nextMessageId = useRef(0);
   const transcript = useRef<HTMLDivElement>(null);
+  const [proposal, setProposal] = useState<TripProposal | null>(null);
+  const proposalRef = useRef<TripProposal | null>(null);
+  const [proposalStatus, setProposalStatus] = useState<"idle" | "working">("idle");
+  const confirming = useRef(false);
+  const [destinationQuery, setDestinationQuery] = useState("");
+  const active = useRef<AbortController | null>(null);
+  const retryMessage = useRef<string | null>(null);
+  const settledProposals = useRef(new Map<string, "discarded" | "confirmed">());
+  const pendingRejection = useRef<Promise<void> | null>(null);
+  const interruptedPlanning = useRef(false);
+  const callbacks = useRef({ onProposalChange, onTripConfirmed });
+  const gpsLocationRef = useRef<ChatLocationPayload | null>(null);
+
+  useEffect(() => {
+    callbacks.current = { onProposalChange, onTripConfirmed };
+  });
+
   useEffect(() => {
     const panel = transcript.current;
     if (!panel) return;
-    const latest = panel.querySelector("li:last-child");
+    const latest = panel.querySelector("ol > li:last-child");
+    const card = panel.querySelector<HTMLElement>("[aria-label='AI trip proposal']");
+    if (card && latest) {
+      const message = latest as HTMLElement;
+      const fitsBoth = card.offsetTop + card.offsetHeight - message.offsetTop <= panel.clientHeight;
+      const hasOptions = message.querySelector("button") !== null;
+      const top = (fitsBoth || isLoading || hasOptions ? message.offsetTop : card.offsetTop) - 12;
+      panel.scrollTop = Math.max(0, Math.min(top, panel.scrollHeight - panel.clientHeight));
+      return;
+    }
     panel.scrollTop = latest && latest.clientHeight > panel.clientHeight
-      ? panel.scrollHeight - latest.clientHeight
+      ? (latest as HTMLElement).offsetTop - 12
       : panel.scrollHeight;
-  }, [messages, progress, isLoading]);
-  const [proposal, setProposal] = useState<TripProposal | null>(null);
-  const [proposalStatus, setProposalStatus] = useState<"idle" | "working">("idle");
-  const [destinationQuery, setDestinationQuery] = useState("");
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
-  const gpsLocationRef = useRef<ChatLocationPayload | null>(null);
+  }, [messages, progress, isLoading, proposal]);
+
+  useEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, []);
 
   useEffect(() => {
     if (currentLocation?.resultType === "gps") {
@@ -82,14 +110,78 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     }
   }, [currentLocation]);
 
-  async function resolveLocationIfNeeded(message: string, response: Awaited<ReturnType<typeof sendChatMessage>>) {
-    const signal = active.current!.signal;
+  function showProposal(next: TripProposal | null) {
+    proposalRef.current = next;
+    setProposal(next);
+  }
+
+  function clearOptions() {
+    setMessages(current => current.map(item => item.options?.length ? { ...item, options: [] } : item));
+  }
+
+  function releaseProposal(target: TripProposal) {
+    const key = proposalKey(target);
+    if (settledProposals.current.get(key) === "confirmed") return;
+    settledProposals.current.set(key, "discarded");
+    const request = (pendingRejection.current ?? Promise.resolve())
+      .then(() => rejectProposal(target))
+      .catch(() => undefined)
+      .finally(() => {
+        if (pendingRejection.current === request) pendingRejection.current = null;
+      });
+    pendingRejection.current = request;
+  }
+
+  function discardProposal() {
+    const current = proposalRef.current;
+    if (!current) return;
+    releaseProposal(current);
+    showProposal(null);
+    clearOptions();
+    callbacks.current.onProposalChange(null);
+  }
+
+  function stopPlanning() {
+    const controller = active.current;
+    if (!controller) return false;
+    active.current = null;
+    controller.abort();
+    interruptedPlanning.current = true;
+    setIsLoading(false);
+    setProgress(null);
+    return true;
+  }
+
+  function handleCancel() {
+    if (!stopPlanning()) return;
+    if (retryMessage.current) setInput(retryMessage.current);
+    discardProposal();
+    setError("Planning cancelled. You can retry or use Directions.");
+  }
+
+  useEffect(() => {
+    if (!dismissalRef) return;
+    dismissalRef.current = () => {
+      stopPlanning();
+      setNotice(null);
+      const current = proposalRef.current;
+      if (current) {
+        releaseProposal(current);
+        showProposal(null);
+      }
+      clearOptions();
+    };
+    return () => { dismissalRef.current = null; };
+  }, [dismissalRef]);
+
+  async function resolveLocationIfNeeded(message: string, response: AiChatResponse, signal: AbortSignal) {
     if (!response.locationRequest) return response;
     const location = await requestBrowserLocation();
     signal.throwIfAborted();
+    const onProgress = (phase: PlanningPhase) => { if (!signal.aborted) setProgress(phase); };
     if (location.status !== "granted") {
       return sendChatMessage(message, gpsLocationRef.current, {
-        signal, onProgress: setProgress, continuePlanning: true,
+        signal, onProgress, continuePlanning: true,
         locationStatus: location.status,
       });
     }
@@ -110,9 +202,37 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     );
     gpsLocationRef.current = payload;
     return sendChatMessage(message, payload, {
-      signal, onProgress: setProgress, continuePlanning: true,
+      signal, onProgress, continuePlanning: true,
       locationStatus: "granted",
     });
+  }
+
+  function applyResponseProposal(response: AiChatResponse) {
+    const next = response.proposal;
+    const wasInterrupted = interruptedPlanning.current;
+    interruptedPlanning.current = false;
+    if (!next) {
+      if (proposalRef.current) {
+        settledProposals.current.set(proposalKey(proposalRef.current), "discarded");
+        showProposal(null);
+        callbacks.current.onProposalChange(null);
+      }
+      return;
+    }
+    const key = proposalKey(next);
+    const settled = settledProposals.current.get(key);
+    const staleEcho = wasInterrupted && !proposalRef.current && !planningIntents.has(response.intent);
+    if (settled || staleEcho) {
+      if (settled !== "confirmed") releaseProposal(next);
+      if (proposalRef.current) {
+        releaseProposal(proposalRef.current);
+        showProposal(null);
+        callbacks.current.onProposalChange(null);
+      }
+      return;
+    }
+    showProposal(next);
+    callbacks.current.onProposalChange(next);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -121,7 +241,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   }
 
   async function submit(message: string, optionId?: string) {
-    if (!message || active.current || proposalStatus === "working") return;
+    if (!message || active.current || confirming.current) return;
     setProgress(null);
 
     setMessages((current) => [
@@ -130,15 +250,32 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     ]);
     const controller = new AbortController();
     active.current = controller;
+    retryMessage.current = optionId ? null : message;
+    const isCurrent = () => active.current === controller && !controller.signal.aborted;
     setDestinationQuery("");
     if (!optionId) setInput("");
     setError(null);
+    setNotice(null);
     setIsLoading(true);
 
     try {
-      const initial = await sendChatMessage(message, gpsLocationRef.current, { signal: controller.signal, onProgress: setProgress, ...(optionId ? { optionId } : {}) });
-      const response = await resolveLocationIfNeeded(message, initial);
-      controller.signal.throwIfAborted();
+      if (pendingRejection.current) {
+        await pendingRejection.current;
+        if (!isCurrent()) return;
+      }
+      const initial = await sendChatMessage(message, gpsLocationRef.current, {
+        signal: controller.signal,
+        onProgress: (phase) => { if (isCurrent()) setProgress(phase); },
+        ...(optionId ? { optionId } : {}),
+      });
+      const response = isCurrent() ? await resolveLocationIfNeeded(message, initial, controller.signal) : initial;
+      if (!isCurrent()) {
+        const stale = response.proposal;
+        if (stale && (!proposalRef.current || proposalKey(stale) !== proposalKey(proposalRef.current))) {
+          releaseProposal(stale);
+        }
+        return;
+      }
       setDestinationQuery(response.destinationQuery ?? "");
       if (!optionId && response.destinationQuery && !response.clarificationQuestion) setInput(message);
       setMessages((current) => [
@@ -150,16 +287,15 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
           options: response.options ?? [],
         },
       ]);
-      setProposal(response.proposal);
-      onProposalChange(response.proposal);
+      applyResponseProposal(response);
     } catch (requestError) {
-      if (active.current !== controller) return;
+      if (!isCurrent()) return;
+      interruptedPlanning.current = true;
       if (!optionId) setInput(message);
       if (requestError instanceof Error && "destinationQuery" in requestError && typeof requestError.destinationQuery === "string") {
         setDestinationQuery(requestError.destinationQuery);
       }
       setError(
-        controller.signal.aborted ? "Planning cancelled. You can retry or use Directions." :
         requestError instanceof DOMException && requestError.name === "TimeoutError"
           ? "AI response timed out. Please try again."
           : requestError instanceof Error
@@ -175,46 +311,56 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   }
 
   async function handleConfirm(acknowledgeUnknownConstraints = false) {
-    if (!proposal) return;
-    if (proposal.feasibility === "infeasible" || (proposal.canConfirm === false && !acknowledgeUnknownConstraints)) return;
+    const target = proposalRef.current;
+    if (!target || confirming.current || active.current) return;
+    if (target.feasibility === "infeasible" || (target.canConfirm === false && !acknowledgeUnknownConstraints)) return;
+    confirming.current = true;
     setProposalStatus("working"); setError(null);
     try {
-      const trip = await confirmProposal(proposal, acknowledgeUnknownConstraints);
-      onTripConfirmed(trip);
-      setProposal(null);
-      setMessages(current => current.map(item => ({ ...item, options: [] })));
+      const trip = await confirmProposal(target, acknowledgeUnknownConstraints);
+      settledProposals.current.set(proposalKey(target), "confirmed");
+      if (proposalRef.current !== target) return;
+      callbacks.current.onTripConfirmed(trip);
+      showProposal(null);
+      clearOptions();
+      setNotice("Trip confirmed and saved.");
     }
-    catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Trip confirmation failed."); }
-    finally { setProposalStatus("idle"); }
+    catch (requestError) {
+      if (proposalRef.current !== target) return;
+      if (requestError instanceof ApiError && (requestError.status === 404 || requestError.message === "Proposal is stale or expired")) {
+        discardProposal();
+      }
+      setError(requestError instanceof Error ? requestError.message : "Trip confirmation failed.");
+    }
+    finally {
+      confirming.current = false;
+      setProposalStatus("idle");
+    }
   }
 
-  async function handleReject() {
-    if (!proposal) return;
-    setProposalStatus("working"); setError(null);
-    try {
-      await rejectProposal(proposal);
-      setProposal(null);
-      onProposalChange(null);
-      setMessages(current => current.map(item => ({ ...item, options: [] })));
-    }
-    catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Proposal rejection failed."); }
-    finally { setProposalStatus("idle"); }
+  function handleReject() {
+    if (!proposalRef.current || confirming.current || active.current) return;
+    setError(null);
+    discardProposal();
+    setNotice("Trip proposal discarded.");
   }
+
+  const busy = isLoading || proposalStatus === "working";
 
   return (
     <section aria-label="AI Chat" className="flex h-full min-h-0 flex-col bg-white">
-      <div ref={transcript} aria-live="polite" className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div ref={transcript} aria-live="polite" className="relative min-h-0 flex-1 overflow-y-auto bg-slate-50/60 px-3 py-3 sm:px-4 sm:py-4">
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center text-center">
             <div className="max-w-xs">
-              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-blue-50 text-blue-600">
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <span className="mx-auto grid h-11 w-11 place-items-center rounded-xl border border-blue-100 bg-white text-blue-600 shadow-card">
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" />
                   <path d="M8 10h.01M12 10h.01M16 10h.01" />
                 </svg>
               </span>
-              <h2 className="mt-4 text-lg font-semibold text-slate-900">Plan with GoSmart</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
+              <h2 className="mt-4 text-base font-semibold tracking-tight text-slate-900">Plan with GoSmart</h2>
+              <p className="mt-1.5 text-sm leading-6 text-slate-500">
                 Ask for a route, a nearby stop, or a change to the current trip.
               </p>
             </div>
@@ -222,28 +368,36 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
         ) : (
           <ol className="space-y-3">
             {messages.map((message) => (
-              <li
-                key={message.id}
-                className={`max-w-[85%] rounded-xl px-3 py-2 text-sm leading-6 ${
-                  message.role === "user"
-                    ? "ml-auto bg-blue-600 text-white"
-                    : "bg-slate-100 text-slate-800"
-                }`}
-              >
-                <span className="sr-only">{message.role === "user" ? "You" : "GoSmart"}: </span>
-                {message.text}
+              <li key={message.id} className={`flex flex-col ${message.role === "user" ? "items-end" : "items-start"}`}>
+                <div
+                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-6 break-words ${
+                    message.role === "user"
+                      ? "rounded-br-md bg-blue-600 text-white"
+                      : "rounded-bl-md border border-slate-200 bg-white text-slate-800 shadow-xs"
+                  }`}
+                >
+                  <span className="sr-only">{message.role === "user" ? "You" : "GoSmart"}: </span>
+                  {message.text}
+                </div>
                 {message.options?.length ? (
-                  <div className="mt-2 grid gap-2">
+                  <div className="mt-2 grid w-full gap-2">
                     {message.options.map(option => (
                       <button key={option.id} type="button"
-                        disabled={isLoading || proposalStatus === "working" || message.id !== messages.at(-1)?.id}
+                        disabled={busy || message.id !== messages.at(-1)?.id}
                         onClick={() => void submit(option.label, option.id)}
-                        className="flex gap-2 rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-blue-500 disabled:opacity-50">
-                        <span aria-hidden="true" className="text-blue-700">{icons[option.kind]}</span>
-                        <span className="min-w-0 break-words">
-                          <span className="block font-medium">{option.label}</span>
-                          <span className="block text-xs text-slate-600">{option.description}</span>
+                        className="group flex w-full items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-xs transition-colors hover:border-blue-400 hover:bg-blue-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:border-slate-200 disabled:hover:bg-white">
+                        <span aria-hidden="true" className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${option.kind === "conflict" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-600"}`}>
+                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d={optionIcons[option.kind]} />
+                          </svg>
                         </span>
+                        <span className="min-w-0 flex-1 break-words">
+                          <span className="block text-sm leading-5 font-medium text-slate-900">{option.label}</span>
+                          <span className="mt-0.5 block text-xs leading-5 text-slate-500">{option.description}</span>
+                        </span>
+                        <svg aria-hidden="true" viewBox="0 0 24 24" className="mt-2 h-4 w-4 shrink-0 text-slate-300 group-hover:text-blue-500" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m9 6 6 6-6 6" />
+                        </svg>
                       </button>
                     ))}
                   </div>
@@ -251,72 +405,34 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
               </li>
             ))}
             {isLoading ? (
-              <li className="w-fit rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-500">
-                {progress ? progressText[progress] : "GoSmart is responding…"}
-                <button type="button" className="ml-2 text-blue-700 underline" onClick={() => active.current?.abort()}>Cancel</button>
+              <li className="flex w-fit max-w-full items-center gap-2.5 rounded-2xl rounded-bl-md border border-slate-200 bg-white py-2 pr-2 pl-3.5 text-sm text-slate-600 shadow-xs">
+                <span aria-hidden="true" className="spinner text-blue-600" />
+                <span className="min-w-0">{progress ? progressText[progress] : "GoSmart is responding…"}</span>
+                <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600" onClick={handleCancel}>Cancel</button>
               </li>
             ) : null}
           </ol>
         )}
+        {proposal ? <TripProposalCard proposal={proposal} /> : null}
       </div>
-      <form onSubmit={(event) => void handleSubmit(event)} className="max-h-[55%] shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4">
+      <form onSubmit={(event) => void handleSubmit(event)} className="shrink-0 border-t border-slate-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
         {proposal ? (
-          <section aria-label="AI trip proposal" className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
-            <p className="font-semibold text-slate-900">Trip proposal · revision {proposal.revision}</p>
-            <p className="mt-1 text-slate-700">{proposal.origin.label} → {proposal.destination.label}</p>
-            {proposal.waypoints.length > 0 ? (
-              <p className="mt-1 text-xs text-slate-600">
-                Stops: {proposal.waypoints.map((waypoint) => waypoint.name ?? waypoint.label).join(" · ")}
-              </p>
-            ) : null}
-            <p className="mt-1 text-xs text-slate-600">{Math.round(proposal.totalDistanceMeters / 100) / 10} km · {Math.round(proposal.estimatedDrivingDurationSeconds / 60)} min driving</p>
-            {proposal.estimatedTripDurationSeconds !== undefined ? (
-              <p className="mt-1 text-xs text-slate-600">
-                {Math.round(proposal.estimatedTripDurationSeconds / 60)} min total trip
-                {proposal.estimatedArrivalAt ? ` · estimated arrival ${formatProposalClock(proposal.estimatedArrivalAt, proposal.timezone)}${proposal.timezone ? ` ${proposal.timezone}` : ""}` : ""}
-              </p>
-            ) : null}
-            {proposal.stopDurations && proposal.stopDurations.length > 0 ? (
-              <p className="mt-1 text-xs text-slate-600">
-                Stops: {proposal.stopDurations.map((stop) => `${stop.name} ${Math.round(stop.durationSeconds / 60)} min${stop.isEstimate ? " estimate" : ""}`).join(" · ")}
-              </p>
-            ) : null}
-            {proposal.detourDistanceMeters != null || proposal.detourDurationSeconds != null ? (
-              <p className="mt-1 text-xs text-slate-600">
-                Detour: {proposal.detourDistanceMeters != null ? `${Math.round(proposal.detourDistanceMeters / 100) / 10} km` : "—"}
-                {proposal.detourDurationSeconds != null ? ` · ${Math.round(proposal.detourDurationSeconds / 60)} min extra driving` : ""}
-              </p>
-            ) : null}
-            {proposal.constraintEvaluations && proposal.constraintEvaluations.length > 0 ? (
-              <ul className="mt-2 space-y-1 text-xs text-slate-600">
-                {proposal.constraintEvaluations.map((item) => (
-                  <li key={item.constraintId}>{item.strength}: {item.explanation} ({item.status.replace("_", " ")})</li>
-                ))}
-              </ul>
-            ) : null}
-            {proposal.conflicts && proposal.conflicts.length > 0 ? (
-              <p className="mt-2 text-xs text-red-700">{proposal.conflicts[0]?.explanation}</p>
-            ) : null}
-            {proposal.assumptions.length > 0 && (proposal.constraintEvaluations?.length ?? 0) > 0 ? (
-              <p className="mt-1 text-xs text-slate-500">{proposal.assumptions.join(" ")}</p>
-            ) : null}
-            <div className="mt-3 flex gap-2">
-              {proposal.feasibility === "infeasible" ? null : proposal.requiresUnknownAcknowledgement ? (
-                <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleConfirm(true)} className="rounded-md bg-amber-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Acknowledge unverified constraints and confirm</button>
-              ) : (
-                <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
-              )}
-              <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleReject()} className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 disabled:text-slate-400">Reject</button>
-            </div>
-          </section>
+          <TripProposalActions
+            proposal={proposal}
+            disabled={busy}
+            isWorking={proposalStatus === "working"}
+            onConfirm={(acknowledge) => void handleConfirm(acknowledge)}
+            onReject={handleReject}
+          />
         ) : null}
+        {notice ? <p role="status" className="mb-2.5 rounded-lg bg-slate-100 px-3 py-2 text-[13px] text-slate-700">{notice}</p> : null}
+        {error ? <p role="alert" className="alert-error mb-2.5">{error}</p> : null}
         {onDirections && (destinationQuery || error) ? (
-          <button type="button" className="mb-2 text-blue-700" onClick={() => onDirections(destinationQuery)}>
+          <button type="button" className="btn mb-2 w-full bg-slate-100 py-1.5 text-[13px] text-slate-700 hover:bg-slate-200" onClick={() => onDirections(destinationQuery)}>
             {destinationQuery ? "Search destination in Directions" : "Open Directions"}
           </button>
         ) : null}
-        {error ? <p role="alert" className="mb-2 text-sm text-red-700">{error}</p> : null}
-        <div className="flex items-center gap-2 rounded-full border border-slate-300 bg-slate-50 p-1.5 pl-4 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500">
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1.5 pl-3.5 shadow-xs transition-colors focus-within:border-blue-600 focus-within:ring-3 focus-within:ring-blue-100">
           <input
             aria-label="Message GoSmart"
             value={input}
@@ -324,21 +440,20 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
             maxLength={2_000}
             disabled={isLoading}
             placeholder="Ask GoSmart…"
-            className="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400 disabled:text-slate-500"
+            className="min-w-0 flex-1 bg-transparent py-1 text-sm text-slate-900 outline-none placeholder:text-slate-400 disabled:text-slate-500"
           />
           <button
             type="submit"
             aria-label="Send message"
-            disabled={isLoading || proposalStatus === "working" || !input.trim()}
-            className="grid h-9 w-9 place-items-center rounded-full bg-blue-600 text-white transition hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300"
+            disabled={busy || !input.trim()}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-600 text-white transition-colors hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
           >
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m22 2-7 20-4-9-9-4Z" />
-              <path d="M22 2 11 13" />
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 19V5M6 11l6-6 6 6" />
             </svg>
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-slate-400">GoSmart keeps this conversation while you plan.</p>
+        <p className="mt-2 hidden text-center text-[11px] text-slate-400 sm:block">GoSmart keeps this conversation while you plan.</p>
       </form>
     </section>
   );

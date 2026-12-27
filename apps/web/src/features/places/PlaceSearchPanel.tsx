@@ -24,13 +24,23 @@ export interface WaypointSelection {
   location: LocationResult | null;
 }
 
+function StopControlIcon({ path }: { path: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d={path} />
+    </svg>
+  );
+}
+
+const stopControl = "grid w-9 place-items-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 disabled:cursor-not-allowed";
+
 export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
   return (
     <section
       aria-label="Choose trip locations"
       className={
         props.className ??
-        "mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        "card mt-5 p-4"
       }
     >
       <div
@@ -40,12 +50,14 @@ export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
       >
         <PlaceSearchField
           label="Origin"
+          marker="origin"
           placeholder="Search for a starting place"
           value={props.origin}
           onSelect={props.onOriginChange}
         />
         <PlaceSearchField
           label="Destination"
+          marker="destination"
           placeholder="Where do you want to go?"
           initialQuery={props.destinationQuery ?? ""}
           value={props.destination}
@@ -57,36 +69,37 @@ export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
         <div key={waypoint.id} className="mt-3 flex items-end gap-2">
           <PlaceSearchField
             label={`Stop ${index + 1}`}
+            marker="stop"
             placeholder="Search for an intermediate stop"
             value={waypoint.location}
             onSelect={(location) => props.onWaypointChange(waypoint.id, location)}
           />
-          <div className="flex h-11 shrink-0 overflow-hidden rounded-md border border-slate-300 bg-white">
+          <div className="flex h-10 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs">
             <button
               type="button"
               aria-label={`Move stop ${index + 1} up`}
               disabled={index === 0}
               onClick={() => props.onMoveWaypoint(waypoint.id, -1)}
-              className="px-3 text-slate-600 hover:bg-slate-50 disabled:text-slate-300"
+              className={`${stopControl} text-slate-600 hover:bg-slate-50 disabled:text-slate-300`}
             >
-              ↑
+              <StopControlIcon path="m6 15 6-6 6 6" />
             </button>
             <button
               type="button"
               aria-label={`Move stop ${index + 1} down`}
               disabled={index === props.waypoints.length - 1}
               onClick={() => props.onMoveWaypoint(waypoint.id, 1)}
-              className="border-l border-slate-200 px-3 text-slate-600 hover:bg-slate-50 disabled:text-slate-300"
+              className={`${stopControl} border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:text-slate-300`}
             >
-              ↓
+              <StopControlIcon path="m6 9 6 6 6-6" />
             </button>
             <button
               type="button"
               aria-label={`Remove stop ${index + 1}`}
               onClick={() => props.onRemoveWaypoint(waypoint.id)}
-              className="border-l border-slate-200 px-3 text-red-600 hover:bg-red-50"
+              className={`${stopControl} border-l border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600`}
             >
-              ×
+              <StopControlIcon path="M7 7l10 10M17 7 7 17" />
             </button>
           </div>
         </div>
@@ -97,16 +110,18 @@ export function PlaceSearchPanel(props: PlaceSearchPanelProps) {
           type="button"
           onClick={props.onAddWaypoint}
           disabled={props.waypoints.length >= 8}
-          className="rounded-md px-3 py-2 text-sm font-medium text-blue-600 hover:bg-blue-50 disabled:text-slate-400"
+          className="btn px-2.5 text-blue-700 hover:bg-blue-50 disabled:text-slate-400"
         >
-          + Add stop
+          <StopControlIcon path="M12 5v14M5 12h14" />
+          Add stop
         </button>
         <button
           type="button"
           onClick={props.onGetDirections}
           disabled={!props.canGetDirections || props.isRouting}
-          className="min-w-36 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300"
+          className="btn btn-primary min-w-36 py-2.5"
         >
+          {props.isRouting ? <span aria-hidden="true" className="spinner" /> : null}
           {props.isRouting ? "Calculating…" : "Get directions"}
         </button>
       </div>

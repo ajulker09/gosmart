@@ -12,13 +12,32 @@ import {
 } from "../features/places/PlaceSearchPanel";
 import type { OriginPosition } from "../components/map/geolocation";
 import { RouteSummary } from "../features/routes/RouteSummary";
-import { LiveNavigationPanel } from "../features/navigation/LiveNavigationPanel";
+import { LiveNavigationPanel, NavigationOverlay } from "../features/navigation/LiveNavigationPanel";
 import { useLiveNavigation } from "../features/navigation/useLiveNavigation";
 import { markTripStopVisited, saveTrip, updateTripStatus } from "../api/trips";
 import { HistoryPanel } from "../features/trips/HistoryPanel";
 import { TripActions } from "../features/trips/TripActions";
 
 type SelectedLocation = LocationResult & { accuracyMeters?: number };
+type RouteStatus = "idle" | "loading" | "error";
+
+interface ConfirmedTripSnapshot {
+  trip: SavedTrip;
+  origin: SelectedLocation;
+  destination: LocationResult;
+  waypoints: WaypointSelection[];
+  route: ComputedRoute | null;
+  routeStatus: RouteStatus;
+  routeError: string | null;
+  confirmationKey: string;
+}
+
+interface ProposalPreview {
+  key: string;
+  interruptedRequestId: number;
+  previousOrigin: SelectedLocation | null;
+  confirmed: ConfirmedTripSnapshot | null;
+}
 
 function sameCoordinates(
   first: { latitude: number; longitude: number },
@@ -60,7 +79,7 @@ export function DashboardPage() {
   const [destination, setDestination] = useState<LocationResult | null>(null);
   const [waypoints, setWaypoints] = useState<WaypointSelection[]>([]);
   const [route, setRoute] = useState<ComputedRoute | null>(null);
-  const [routeStatus, setRouteStatus] = useState<"idle" | "loading" | "error">("idle");
+  const [routeStatus, setRouteStatus] = useState<RouteStatus>("idle");
   const [routeError, setRouteError] = useState<string | null>(null);
   const [savedTrip, setSavedTrip] = useState<SavedTrip | null>(null);
   const [tripStatus, setTripStatus] = useState<"idle" | "saving">("idle");
@@ -68,8 +87,10 @@ export function DashboardPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const routeRequestRef = useRef(0);
   const waypointIdRef = useRef(0);
-  const confirmationKeyRef = useRef(crypto.randomUUID());
+  const confirmationKeyRef = useRef<string>(crypto.randomUUID());
   const savedTripRef = useRef<SavedTrip | null>(null);
+  const previewRef = useRef<ProposalPreview | null>(null);
+  const dismissChatProposalRef = useRef<(() => void) | null>(null);
   const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [activeTab, setActiveTab] = useState<"chat" | "directions">(
     "directions",
@@ -93,6 +114,8 @@ export function DashboardPage() {
     const run = statusQueueRef.current.then(async () => {
       try {
         const updated = await update(target);
+        const snapshot = previewRef.current?.confirmed;
+        if (snapshot?.trip.tripId === target.tripId) snapshot.trip = updated;
         if (savedTripRef.current?.tripId === target.tripId) {
           rememberSavedTrip(updated);
           setTripError(null);
@@ -150,7 +173,13 @@ export function DashboardPage() {
     }
   }
 
+  function dismissProposalPreview() {
+    previewRef.current = null;
+    dismissChatProposalRef.current?.();
+  }
+
   function invalidateRoute() {
+    if (previewRef.current) dismissProposalPreview();
     navigation.stop();
     routeRequestRef.current += 1;
     setRoute(null);
@@ -308,26 +337,102 @@ export function DashboardPage() {
     };
   }
 
-  function handleAiProposal(proposal: TripProposal | null) {
-    if (!proposal) return;
+  function clearProposalPreview() {
+    const preview = previewRef.current;
+    if (!preview) return;
+    previewRef.current = null;
     navigation.stop();
+    routeRequestRef.current += 1;
+    setTripError(null);
+    setManualQuery("");
+
+    const confirmed = preview.confirmed;
+    if (confirmed) {
+      setOrigin(confirmed.origin);
+      setDestination(confirmed.destination);
+      setWaypoints(confirmed.waypoints);
+      setRoute(confirmed.route);
+      rememberSavedTrip(confirmed.trip);
+      confirmationKeyRef.current = confirmed.confirmationKey;
+      setRouteStatus(confirmed.routeStatus);
+      setRouteError(confirmed.routeError);
+      if (confirmed.routeStatus === "loading") {
+        void loadSavedTripRoute(confirmed.origin, confirmed.destination, confirmed.waypoints);
+      }
+      return;
+    }
+
+    setOrigin(preview.previousOrigin);
+    setDestination(null);
+    setWaypoints([]);
+    setRoute(null);
+    rememberSavedTrip(null);
+    confirmationKeyRef.current = crypto.randomUUID();
+    setRouteStatus("idle");
+    setRouteError(null);
+  }
+
+  function handleAiProposal(proposal: TripProposal | null) {
+    if (!proposal) {
+      clearProposalPreview();
+      return;
+    }
+    const key = `${proposal.proposalId}:${proposal.revision}`;
+    const current = previewRef.current;
+    if (current?.key === key) return;
+
+    const confirmedTrip = savedTripRef.current;
+    previewRef.current = current
+      ? { ...current, key }
+      : {
+          key,
+          interruptedRequestId: routeRequestRef.current,
+          previousOrigin: origin,
+          confirmed: confirmedTrip && origin && destination
+            ? {
+                trip: confirmedTrip,
+                origin,
+                destination,
+                waypoints,
+                route,
+                routeStatus,
+                routeError,
+                confirmationKey: confirmationKeyRef.current,
+              }
+            : null,
+        };
+
+    navigation.stop();
+    routeRequestRef.current += 1;
+    confirmationKeyRef.current = crypto.randomUUID();
+    setManualQuery("");
     setOrigin(proposal.origin);
     setDestination(proposal.destination);
     setWaypoints(proposal.waypoints.map((location, index) => ({ id: `ai-waypoint-${proposal.revision}-${index}`, location })));
     setRoute(proposal.route);
     rememberSavedTrip(null);
+    setTripError(null);
     setRouteError(null);
     setRouteStatus("idle");
+  }
+
+  function handleAiTripConfirmed(trip: SavedTrip) {
+    if (!previewRef.current) return;
+    previewRef.current = null;
+    rememberSavedTrip(trip);
+    setTripError(null);
   }
 
   async function handleSaveTrip() {
     if (!route || !origin || !destination || waypoints.some(({ location }) => !location)) return;
     if (savedTripRef.current) return;
+    const requestId = routeRequestRef.current;
+    const confirmationKey = confirmationKeyRef.current;
     setTripStatus("saving");
     setTripError(null);
     try {
       const trip = await saveTrip({
-        confirmationKey: confirmationKeyRef.current,
+        confirmationKey,
         totalDistanceMeters: Math.round(route.distanceMeters),
         estimatedDurationSeconds: Math.round(route.durationSeconds),
         stops: [
@@ -336,11 +441,51 @@ export function DashboardPage() {
           tripStop(destination, "DESTINATION"),
         ],
       });
+      if (routeRequestRef.current !== requestId) {
+        const preview = previewRef.current;
+        if (preview && !preview.confirmed && preview.interruptedRequestId === requestId) {
+          preview.confirmed = {
+            trip, origin, destination, waypoints, route,
+            routeStatus: "idle", routeError: null, confirmationKey,
+          };
+        }
+        return;
+      }
+      if (previewRef.current) dismissProposalPreview();
       rememberSavedTrip(trip);
     } catch {
+      if (routeRequestRef.current !== requestId) return;
       setTripError("The trip could not be saved. Please try again.");
     } finally {
       setTripStatus("idle");
+    }
+  }
+
+  async function loadSavedTripRoute(
+    tripOrigin: LocationResult,
+    tripDestination: LocationResult,
+    tripWaypoints: WaypointSelection[],
+  ) {
+    const requestId = routeRequestRef.current + 1;
+    routeRequestRef.current = requestId;
+    setRouteStatus("loading");
+    setRouteError(null);
+    try {
+      const result = await computeRoute({
+        origin: tripOrigin,
+        destination: tripDestination,
+        waypoints: tripWaypoints.flatMap(({ location }) => (location ? [location] : [])),
+      });
+      if (routeRequestRef.current === requestId) {
+        setRoute(result);
+        setRouteStatus("idle");
+      }
+    } catch {
+      if (routeRequestRef.current === requestId) {
+        setRoute(null);
+        setRouteStatus("error");
+        setRouteError("The saved trip route could not be recalculated.");
+      }
     }
   }
 
@@ -360,7 +505,10 @@ export function DashboardPage() {
       id: `history-waypoint-${index}`,
       location,
     }));
+    if (previewRef.current) setRoute(null);
+    dismissProposalPreview();
     navigation.stop();
+    setManualQuery("");
     setOrigin(nextOrigin);
     setDestination(nextDestination);
     setWaypoints(nextWaypoints);
@@ -368,27 +516,18 @@ export function DashboardPage() {
     setTripError(null);
     setHistoryOpen(false);
     setActiveTab("directions");
-    const requestId = routeRequestRef.current + 1;
-    routeRequestRef.current = requestId;
-    setRouteStatus("loading");
-    setRouteError(null);
-    try {
-      const result = await computeRoute({ origin: nextOrigin, destination: nextDestination, waypoints: locations.slice(1, -1) });
-      if (routeRequestRef.current === requestId) {
-        setRoute(result);
-        setRouteStatus("idle");
-      }
-    } catch {
-      if (routeRequestRef.current === requestId) {
-        setRoute(null);
-        setRouteStatus("error");
-        setRouteError("The saved trip route could not be recalculated.");
-      }
-    }
+    await loadSavedTripRoute(nextOrigin, nextDestination, nextWaypoints);
   }
 
+  const tabClass = (tab: "chat" | "directions") =>
+    `inline-flex h-8 items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+      activeTab === tab
+        ? "bg-white text-slate-900 shadow-card"
+        : "text-slate-500 hover:text-slate-800"
+    }`;
+
   return (
-    <main className="flex h-screen min-h-[36rem] flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <main className="flex h-dvh min-h-[36rem] flex-col overflow-hidden bg-slate-100 text-slate-900">
       <DashboardHeader
         user={user}
         isLoggingOut={isLoggingOut}
@@ -399,8 +538,8 @@ export function DashboardPage() {
       <h1 className="sr-only">Hi, {user?.name}.</h1>
       <p className="sr-only">Authenticated as {user?.email}</p>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[45%_55%] lg:grid-cols-[minmax(0,7fr)_minmax(22rem,3fr)] lg:grid-rows-1">
-        <section aria-label="Interactive map" className="relative min-h-0 min-w-0 bg-slate-100">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,40fr)_minmax(0,60fr)] gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-[minmax(0,7fr)_minmax(23rem,3fr)] lg:grid-rows-1">
+        <section aria-label="Interactive map" className="relative min-h-0 min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-card">
           <MapView
             origin={origin}
             destination={destination}
@@ -411,130 +550,141 @@ export function DashboardPage() {
             onOriginChange={handleMapOrigin}
             className="h-full w-full"
           />
+          {navigation.isActive ? <NavigationOverlay navigation={navigation} /> : null}
         </section>
 
-        <aside aria-label="GoSmart planning panel" className="flex min-h-0 min-w-0 flex-col border-t border-slate-200 bg-white lg:border-t-0 lg:border-l">
+        <aside aria-label="GoSmart planning panel" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
           {historyOpen ? (
             <HistoryPanel
               onClose={() => setHistoryOpen(false)}
               onDelete={(tripId) => {
                 if (savedTripRef.current?.tripId === tripId) rememberSavedTrip(null);
+                if (previewRef.current?.confirmed?.trip.tripId === tripId) previewRef.current.confirmed = null;
               }}
               onReopen={(trip) => void handleReopenTrip(trip)}
             />
-          ) : (
-            <>
-          <div role="tablist" aria-label="Planning tools" className="grid h-12 shrink-0 grid-cols-2 border-b border-slate-200 px-3">
-            <button
-              type="button"
-              role="tab"
-              id="chat-tab"
-              aria-controls="chat-panel"
-              aria-selected={activeTab === "chat"}
-              onClick={() => setActiveTab("chat")}
-              className={`relative text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
-                activeTab === "chat"
-                  ? "text-blue-700 after:absolute after:right-4 after:bottom-0 after:left-4 after:h-0.5 after:bg-blue-600"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-            >
-              AI Chat
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="directions-tab"
-              aria-controls="directions-panel"
-              aria-selected={activeTab === "directions"}
-              onClick={() => setActiveTab("directions")}
-              className={`relative text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
-                activeTab === "directions"
-                  ? "text-blue-700 after:absolute after:right-4 after:bottom-0 after:left-4 after:h-0.5 after:bg-blue-600"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-            >
-              Directions
-            </button>
-          </div>
+          ) : null}
+          <div hidden={historyOpen} className={historyOpen ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+            <div className="shrink-0 border-b border-slate-200 px-2.5 py-2 sm:px-4 sm:py-3">
+              <div role="tablist" aria-label="Planning tools" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  role="tab"
+                  id="chat-tab"
+                  aria-controls="chat-panel"
+                  aria-selected={activeTab === "chat"}
+                  onClick={() => setActiveTab("chat")}
+                  className={tabClass("chat")}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-4 w-4 ${activeTab === "chat" ? "text-blue-600" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
+                  </svg>
+                  AI Chat
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="directions-tab"
+                  aria-controls="directions-panel"
+                  aria-selected={activeTab === "directions"}
+                  onClick={() => setActiveTab("directions")}
+                  className={tabClass("directions")}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className={`h-4 w-4 ${activeTab === "directions" ? "text-blue-600" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="6" cy="18" r="2.5" />
+                    <circle cx="18" cy="6" r="2.5" />
+                    <path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" />
+                  </svg>
+                  Directions
+                </button>
+              </div>
+            </div>
 
-          <div className="min-h-0 flex-1">
-            <div
-              id="chat-panel"
-              role="tabpanel"
-              aria-labelledby="chat-tab"
-              hidden={activeTab !== "chat"}
-              className="h-full"
-            >
-              <AiChatPanel
-                currentLocation={gpsLocation}
-                onProposalChange={handleAiProposal}
-                onDirections={(query) => {
-                  if (query) {
-                    changeDestination(null);
-                    setManualQuery(query);
+            <div className="min-h-0 flex-1">
+              <div
+                id="chat-panel"
+                role="tabpanel"
+                aria-labelledby="chat-tab"
+                hidden={activeTab !== "chat"}
+                className="h-full"
+              >
+                <AiChatPanel
+                  currentLocation={gpsLocation}
+                  dismissalRef={dismissChatProposalRef}
+                  onProposalChange={handleAiProposal}
+                  onDirections={(query) => {
+                    if (query) {
+                      changeDestination(null);
+                      setManualQuery(query);
+                    }
+                    setActiveTab("directions");
+                  }}
+                  onTripConfirmed={handleAiTripConfirmed}
+                />
+              </div>
+              <div
+                id="directions-panel"
+                role="tabpanel"
+                aria-labelledby="directions-tab"
+                hidden={activeTab !== "directions"}
+                className="h-full overflow-y-auto"
+              >
+                <PlaceSearchPanel
+                  origin={origin}
+                  destination={destination}
+                  onOriginChange={changeOrigin}
+                  destinationQuery={manualQuery}
+                  onDestinationChange={(location) => {
+                    setManualQuery("");
+                    changeDestination(location);
+                  }}
+                  waypoints={waypoints}
+                  onAddWaypoint={addWaypoint}
+                  onRemoveWaypoint={removeWaypoint}
+                  onMoveWaypoint={moveWaypoint}
+                  onWaypointChange={changeWaypoint}
+                  onGetDirections={() => void handleGetDirections()}
+                  canGetDirections={
+                    Boolean(origin && destination) &&
+                    waypoints.every(({ location }) => Boolean(location))
                   }
-                  setActiveTab("directions");
-                }}
-                onTripConfirmed={(trip) => rememberSavedTrip(trip)}
-              />
-            </div>
-            <div
-              id="directions-panel"
-              role="tabpanel"
-              aria-labelledby="directions-tab"
-              hidden={activeTab !== "directions"}
-              className="h-full overflow-y-auto"
-            >
-              <PlaceSearchPanel
-                origin={origin}
-                destination={destination}
-                onOriginChange={changeOrigin}
-                destinationQuery={manualQuery}
-                onDestinationChange={(location) => {
-                  setManualQuery("");
-                  changeDestination(location);
-                }}
-                waypoints={waypoints}
-                onAddWaypoint={addWaypoint}
-                onRemoveWaypoint={removeWaypoint}
-                onMoveWaypoint={moveWaypoint}
-                onWaypointChange={changeWaypoint}
-                onGetDirections={() => void handleGetDirections()}
-                canGetDirections={
-                  Boolean(origin && destination) &&
-                  waypoints.every(({ location }) => Boolean(location))
-                }
-                isRouting={routeStatus === "loading"}
-                className="bg-white p-4"
-                stacked
-              />
+                  isRouting={routeStatus === "loading"}
+                  className="bg-white p-4"
+                  stacked
+                />
 
-              {routeError ? (
-                <p role="alert" className="mx-4 mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  {routeError}
-                </p>
-              ) : null}
+                {routeError ? (
+                  <p role="alert" className="alert-error mx-4 mb-4">
+                    {routeError}
+                  </p>
+                ) : null}
 
-              {route ? (
-                <>
-                  <TripActions
-                    trip={savedTrip}
-                    isSaving={tripStatus === "saving"}
-                    error={tripError}
-                    onSave={() => void handleSaveTrip()}
-                  />
-                  <LiveNavigationPanel navigation={navigation} />
-                  <RouteSummary
-                    route={route}
-                    className="bg-white"
-                    instructionsClassName="p-4"
-                  />
-                </>
-              ) : null}
+                {routeStatus === "loading" && !route ? (
+                  <p role="status" className="flex items-center gap-2 border-t border-slate-200 px-4 py-4 text-sm text-slate-500">
+                    <span aria-hidden="true" className="spinner text-blue-600" />
+                    Calculating your route…
+                  </p>
+                ) : null}
+
+                {route ? (
+                  <div className="border-t border-slate-200">
+                    <TripActions
+                      trip={savedTrip}
+                      isSaving={tripStatus === "saving"}
+                      error={tripError}
+                      onSave={() => void handleSaveTrip()}
+                    />
+                    <LiveNavigationPanel navigation={navigation} />
+                    <RouteSummary
+                      route={route}
+                      className="bg-white"
+                      instructionsClassName="px-4 pb-5"
+                    />
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
-            </>
-          )}
         </aside>
       </div>
     </main>
