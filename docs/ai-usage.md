@@ -30,6 +30,10 @@ AI assistance profiled the existing planner, implemented the shared deadline and
 
 AI assistance refined the dashboard styling, chat layout and map framing, implemented cleanup of rejected and cancelled trip proposals, added regression tests, and verified the interface in the browser at desktop and mobile sizes.
 
+## Persistent conversations
+
+AI assistance designed the conversation schema and contracts, implemented the backend and frontend through parallel agents, added persistence and isolation tests, ran live browser journeys and documented the results.
+
 ## Runtime scope
 
 The runtime uses native OpenAI function calls. The model chooses actions and questions from the current draft and verified results. TypeScript authorizes tools, applies edits, evaluates constraints and requires explicit confirmation before saving. The overhaul used AI assistance for the architecture, parallel implementation and testing, verification with live providers and documentation. The project owner retains responsibility for review.

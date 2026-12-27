@@ -279,3 +279,13 @@ The server limits chat to 20 requests per user and 60 per IP per minute, one act
 The conversational agent supersedes the graph-based planning decision in 031. Each model response requests native functions, asks for clarification, presents a verified proposal or answers conversationally. The next response sees the actual tool results and current session draft. Stable stop IDs bind verification and visit durations through edits.
 
 The server validates changes, chooses coordinates from verified state and applies the existing constraint engine. A session-local draft and bounded cache allow continuation. A restart can lose pending work. The agent may take several calls, so the ten-second target remains advisory. Confirmation stays separate from model authorization. See the [overhaul report](AI_OVERHAUL_REPORT.md).
+
+## 034 — Persistent per-conversation AI state
+
+**Status:** Accepted
+
+**Decision:** Store each AI conversation in PostgreSQL under its owner. `ConversationMessage` keeps the full visible history and `ConversationState` keeps the existing agent state as JSONB. The model still receives only recent messages and a compact draft. Every turn commits messages and state in one transaction guarded by a revision number and a unique request ID. `/api/conversations` replaces the session-scoped `/api/ai` routes. Confirmed trips remain independent `Trip` rows referenced by ID.
+
+Device GPS readings are not stored as current location. Route evidence and proposals keep their 15-minute lifetime, and clock-time requirements are resolved from the moment they were set. Cancelling a turn now leaves the stored proposal in place, which supersedes that part of 032. Switching conversations cancels an in-flight turn. Map changes from chat wait while navigation is active.
+
+**Rationale:** Reusing the existing database and agent state gives durable, isolated conversations without a second store or a change to the planning loop. The trade-off is one snapshot read and one transactional write per turn, and users must delete conversations they no longer want retained.

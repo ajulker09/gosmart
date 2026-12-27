@@ -114,7 +114,7 @@ Unmatched `/api` routes return a JSON `404`. Malformed JSON returns a JSON `400`
 
 ### AI Chat navigation
 
-AI Chat accepts natural-language trip requests. OpenAI chooses native functions one step at a time. The server validates each action, keeps a session draft with stable stop IDs, and returns verified tool results to the model. Select a clarification card or type a reply. GPS and stored choices continue the same draft. The server evaluates constraints and shows alternatives for review.
+AI Chat accepts natural-language trip requests. OpenAI chooses native functions one step at a time. The server validates each action, keeps a per-conversation draft with stable stop IDs, and returns verified tool results to the model. Select a clarification card or type a reply. GPS and stored choices continue the same draft. The server evaluates constraints and shows alternatives for review.
 
 Set the server-side OpenAI key and model in the root environment. The example uses `gpt-5.4-mini`. The 10-second target is advisory. Set `AI_PLANNING_TIMEOUT_MS` between 1000 and 60000 for the per-request deadline, which defaults to 60 seconds. The browser allows one additional second for transport. An optional `OPENAI_TIMEOUT_MS` can shorten individual calls. Progress appears during planning and Cancel stops the request. GPS and clarification can require separate requests. Retry a failed turn or transfer available destination text to Directions for manual selection. See the [conversational AI report](docs/AI_OVERHAUL_REPORT.md).
 
@@ -122,13 +122,23 @@ When a request includes a deadline, stop duration, detour limit, budget, accessi
 
 A successful plan appears on the existing map with provider distance and duration. The trip is saved only after **Confirm trip**, or after acknowledging unverified constraints when that is required. Rejecting a proposal or an AI failure leaves manual Directions available.
 
-Chat requests use:
+Conversations are stored in PostgreSQL for the signed-in user. Use **New chat** to start with an empty draft, or open the conversation title to switch, rename or delete earlier chats. Reopening a conversation restores its messages, pending choices and current proposal. An expired proposal offers **Refresh route**. Deleting a conversation keeps any trips confirmed from it. While navigation is active, chat-driven map changes wait until navigation ends. See the [conversation persistence report](docs/CONVERSATION_PERSISTENCE_REPORT.md).
+
+Conversation requests use:
 
 ```text
-POST /api/ai/chat
-POST /api/ai/proposals/:proposalId/confirm
-POST /api/ai/proposals/:proposalId/reject
+GET    /api/conversations
+POST   /api/conversations
+GET    /api/conversations/:id
+GET    /api/conversations/:id/messages?before=<position>
+PATCH  /api/conversations/:id
+DELETE /api/conversations/:id
+POST   /api/conversations/:id/messages
+POST   /api/conversations/:id/proposals/:proposalId/confirm
+POST   /api/conversations/:id/proposals/:proposalId/reject
 ```
+
+A message turn includes `expectedRevision` and a UUID `requestId`. A stale revision or repeated request returns `409` with `code: "conversation_conflict"`.
 
 To verify the map manually:
 

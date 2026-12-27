@@ -12,7 +12,7 @@ Branch `feature/conversation-persistence` from `a9ccf3c` on `feature/conversatio
 - [x] 6. Frontend conversation management
 - [x] 7. Reliability, security and performance
 - [x] 8. Verification
-- [ ] 9. Cleanup and documentation
+- [x] 9. Cleanup and documentation
 
 ## 1. Architecture and database
 
@@ -56,3 +56,7 @@ A stale revision or duplicate `requestId` returns 409 with `code: "conversation_
 ## 7–8. Reliability and verification
 
 Added 21 persistence and isolation tests and ran all six live browser journeys. Fixed background restoration so the proposal preview waits until AI Chat opens and the transcript scrolls to the latest message. 157 API and 79 web tests pass, along with type checks and production builds.
+
+## 9. Documentation
+
+The session-only store and `/api/ai` routes are removed. See the [report](CONVERSATION_PERSISTENCE_REPORT.md).
