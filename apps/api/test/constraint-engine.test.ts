@@ -7,6 +7,7 @@ import { normalizeTripConstraints } from "../src/ai/constraint-normalize.js";
 import { evaluateOpeningHours } from "../src/ai/opening-hours.js";
 import { rankAlternatives, waypointPermutations, type RouteAlternative } from "../src/ai/route-optimizer.js";
 import { applyUpdate } from "../src/ai/draft.js";
+import { evaluatePlans } from "../src/ai/constraint-planning.js";
 import { createEmptyConversationState } from "../src/ai/conversation.store.js";
 import { RequestBudget } from "../src/ai/budget.js";
 import { totalTripDurationSeconds, zonedTimeToUtc } from "../src/ai/time-math.js";
@@ -253,6 +254,31 @@ describe("deterministic constraint engine", () => {
 });
 
 describe("constraint editing", () => {
+  it("anchors clock-time deadlines in the trip timezone and keeps relative ones moving", () => {
+    setClock(clock);
+    const state = createEmptyConversationState();
+    const budget = new RequestBudget();
+    budget.close();
+    const turn = { state, budget, attempts: new Map(), userId: "u", locationRequest: false,
+      intent: "plan_trip" as const, message: "Leave in 10 minutes and arrive by 9 AM tomorrow" };
+    expect(applyUpdate(turn, {
+      edits: [{ action: "set", field: "origin", query: "Home" }, { action: "set", field: "destination", query: "Airport" }],
+      constraints: [
+        { action: "set", type: "departure_time", wording: "in 10 minutes" },
+        { action: "set", type: "arrival_deadline", wording: "9 AM tomorrow" },
+      ],
+    }).ok).toBe(true);
+    const origin = place("o", "Home");
+    const destination = place("d", "Airport");
+    state.draft.origin!.selected = origin;
+    state.draft.destination!.selected = destination;
+    setClock({ now: () => new Date("2026-06-17T12:00:00.000Z") });
+    const [proposal] = evaluatePlans(state, origin, destination, [{ route: route(1_000, 600), stops: [] }], new Map());
+    expect(proposal!.arrivalDeadlineAt).toBe("2026-06-16T13:00:00.000Z");
+    expect(proposal!.departureAt).toBe("2026-06-17T12:10:00.000Z");
+    expect(state.draft.constraints[1]!.wording).toBe("9 AM tomorrow");
+  });
+
   it("keeps hard limits until the user explicitly relaxes them", () => {
     const state = createEmptyConversationState();
     const budget = new RequestBudget();

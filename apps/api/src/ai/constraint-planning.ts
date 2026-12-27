@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { ComputedRoute, LocationResult, TripProposal } from "@gosmart/shared";
 import type { ConversationState, DraftPlace } from "./agent-contracts.js";
-import { createEmptyTripIntent, type StructuredTripIntent } from "./ai.schemas.js";
+import { createEmptyTripIntent, type StructuredConstraint, type StructuredTripIntent } from "./ai.schemas.js";
 import { getClock } from "./clock.js";
 import { evaluateConstraints, type StopDurationFact } from "./constraint-engine.js";
 import { deriveConstraints, mergeConstraints } from "./constraint-normalize.js";
+import { parseTimestamp } from "./constraint-parser.js";
 import { displayName } from "./location-resolution.js";
 import { rankAlternatives, rankingExplanation, type RouteAlternative } from "./route-optimizer.js";
 import { isValidTimeZone } from "./time-math.js";
@@ -17,6 +18,35 @@ export interface RoutePlan {
 export function tripTimezone(origin?: LocationResult | null, destination?: LocationResult | null) {
   const zone = origin?.timezone ?? destination?.timezone ?? "UTC";
   return isValidTimeZone(zone) ? zone : "UTC";
+}
+
+function clockAnchor(constraint: StructuredConstraint, timezone: string): Date | null {
+  if (!constraint.setAt || constraint.type !== "arrival_deadline" && constraint.type !== "departure_time") return null;
+  const setAt = new Date(constraint.setAt);
+  const parsed = parseTimestamp(constraint.wording, setAt, timezone);
+  return parsed && (parsed.assumedDate || parsed.nextDay) ? setAt : null;
+}
+
+/**
+ * Resolve clock-time requirements against the moment they were set, using the
+ * trip timezone known at evaluation. The returned copies carry ISO wording so
+ * the constraint engine does not reinterpret them relative to the current time.
+ */
+function anchorClockTimes(constraints: StructuredConstraint[], timezone: string): StructuredConstraint[] {
+  const departure = constraints.find(constraint => constraint.type === "departure_time");
+  return constraints.map(constraint => {
+    const setAt = clockAnchor(constraint, timezone);
+    if (!setAt) return constraint;
+    let reference = setAt;
+    if (constraint.type === "arrival_deadline" && departure) {
+      const departureBase = clockAnchor(departure, timezone) ?? setAt;
+      const planned = parseTimestamp(departure.wording, departureBase, timezone)?.iso ?? departure.timestamp;
+      if (planned && Number.isFinite(Date.parse(planned))) reference = new Date(planned);
+    }
+    const anchored = parseTimestamp(constraint.wording, reference, timezone)!.iso;
+    constraint.timestamp = anchored;
+    return { ...constraint, wording: anchored, timestamp: anchored };
+  });
 }
 
 export function evaluatePlans(
@@ -40,7 +70,7 @@ export function evaluatePlans(
       stopDurationMinutes: stop.minutes,
     })),
   };
-  const explicit = mergeConstraints(draft.constraints, [], now, timezone);
+  const explicit = mergeConstraints(anchorClockTimes(draft.constraints, timezone), [], now, timezone);
   // Derive visit requirements per stop ID so repeated queries stay distinct.
   const derived = deriveConstraints({
     ...intent,

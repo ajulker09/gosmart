@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LocationResult } from "@gosmart/shared";
 import { AiChatService, StaleChoiceError } from "../src/ai/ai-chat.service.js";
-import { ConversationStore } from "../src/ai/conversation.store.js";
+import { MemoryConversationStore as ConversationStore } from "./conversation.fixture.js";
 import { geoapifyProvider } from "../src/places/geoapify.provider.js";
 import { RoutingProviderTimeoutError } from "../src/routes/geoapify-routing.provider.js";
 import { routeService } from "../src/routes/routes.service.js";
@@ -68,13 +68,41 @@ describe("conversational navigation", () => {
     expect(option).toBeDefined();
     const choice = { optionId: option!.id };
     await expect(service.chat("other", "u", "Harbour Mall", null, choice)).rejects.toBeInstanceOf(StaleChoiceError);
-    const selected = await service.chat("s", "u", "Harbour Mall", null, choice);
+    expect(store.get("s").gps).toBeNull();
+    expect(second.messages).toMatchObject([{ role: "assistant", position: 2, content: "Which mall?" }]);
+    const selected = await service.chat("s", "u", "Harbour Mall", gps, choice);
     expect(selected.proposal?.destination.id).toBe(mall.id);
     expect(selected.clarificationQuestion).toBeNull();
     expect(compute.mock.calls[0]?.[0].origin).toMatchObject({ latitude: gps.latitude, longitude: gps.longitude });
     expect(nearby).toHaveBeenCalledTimes(1);
     expect(geocodeOrigin).not.toHaveBeenCalled();
     await expect(service.chat("s", "u", "Harbour Mall", null, choice)).rejects.toBeInstanceOf(StaleChoiceError);
+  });
+
+  it("drops a stale GPS origin while keeping the pending candidate choice", async () => {
+    vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockResolvedValue([mall, otherMall]);
+    const store = new ConversationStore();
+    const model = scriptedModel(
+      update({ edits: [
+        { action: "set", field: "origin", selection: "gps" },
+        { action: "set", field: "destination", query: "mall", selection: "ask" },
+      ] }),
+      getGps(),
+      call("search_nearby_places", { field: "destination" }),
+      call("ask_user", { field: "destination", question: "Which mall?" }),
+      async ({ state }) => {
+        expect(state.draft.origin?.selected).toBeNull();
+        expect(state.draft.destination?.selected?.id).toBe(mall.id);
+        return getGps();
+      },
+    );
+    const service = new AiChatService(store, model);
+    const first = await service.chat("s", "u", "Go to the mall", gps);
+    const option = first.options!.find(choice => choice.label.includes("Harbour Mall"))!;
+    const second = await service.chat("s", "u", "Harbour Mall", gps, {
+      optionId: option.id, currentLocationCapturedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
+    });
+    expect(second.locationRequest).toEqual({ purpose: "origin" });
   });
 
   it.each(["denied", "unavailable", "timeout"] as const)("asks for a starting address after GPS is %s", async locationStatus => {

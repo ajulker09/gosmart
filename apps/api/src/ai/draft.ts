@@ -76,6 +76,17 @@ export function invalidateRoutes(state: ConversationState): void {
   state.choices = [];
 }
 
+export function isProposalChoice(choice: Choice): boolean {
+  return choice.option.kind === "route" || choice.option.kind === "conflict";
+}
+
+/** Drop route evidence while keeping the draft and any pending clarification. */
+export function invalidateEvidence(state: ConversationState): void {
+  const choices = state.choices.filter(choice => !isProposalChoice(choice));
+  invalidateRoutes(state);
+  state.choices = choices;
+}
+
 function mentions(message: string, text: string): boolean {
   const value = normalizeText(text);
   return value.length > 0 && ` ${normalizeText(message)} `.includes(` ${value} `);
@@ -216,9 +227,13 @@ function editConstraint(draft: TripDraft, edit: ConstraintEdit, message: string)
   }
   if (current && wording === current.wording && (!strength || strength === current.strength)) return null;
   const timezone = draft.origin?.selected?.timezone ?? draft.destination?.selected?.timezone ?? "UTC";
+  const now = getClock().now();
   const constraint = constraintFromPreference(current?.id ?? randomUUID(), type, {
     value: wording, target, strength: strength ?? current?.strength ?? (type.startsWith("prefer_") ? "soft" : "hard"),
-  }, getClock().now(), timezone);
+  }, now, timezone);
+  if (type === "arrival_deadline" || type === "departure_time") {
+    constraint.setAt = current?.wording === wording && current.setAt ? current.setAt : now.toISOString();
+  }
   if (!structuredConstraintSchema.safeParse(constraint).success) return "Requirement value is out of range.";
   if (current) Object.assign(current, constraint);
   else draft.constraints.push(constraint);

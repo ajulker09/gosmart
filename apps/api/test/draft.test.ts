@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Turn } from "../src/ai/agent-contracts.js";
 import { RequestBudget } from "../src/ai/budget.js";
-import { ConversationStore, createEmptyConversationState } from "../src/ai/conversation.store.js";
+import { createEmptyConversationState } from "../src/ai/conversation.store.js";
+import { MemoryConversationStore as ConversationStore } from "./conversation.fixture.js";
 import { applyUpdate, chooseOption, proposalChoices, setQuestion, StaleChoiceError } from "../src/ai/draft.js";
 
 function trip(): Turn {
@@ -49,7 +50,7 @@ describe("trip draft", () => {
     turn.message = "Move the second cafe first";
     expect(applyUpdate(turn, { edits: [{ action: "move", field: second!.id }] }).ok).toBe(true);
     const store = new ConversationStore();
-    store.set("trip", turn.state);
+    store.set("user", "trip", turn.state);
     turn.state.draft.stops.pop();
     const copy = store.get("trip");
     expect(copy.draft.stops.map(stop => stop.id)).toEqual([second!.id, first!.id]);

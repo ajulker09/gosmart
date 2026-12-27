@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
-import { ConversationStore } from "../src/ai/conversation.store.js";
+import { MemoryConversationStore as ConversationStore } from "./conversation.fixture.js";
 import { call, reply, scriptedModel, update } from "./ai.fixtures.js";
 
 describe("AI conversation service", () => {

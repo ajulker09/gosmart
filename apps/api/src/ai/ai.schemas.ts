@@ -58,6 +58,8 @@ export const structuredConstraintSchema = z.object({
   amount: z.number().nonnegative().max(1_000_000).nullable(),
   currency: z.string().length(3).nullable(),
   rangeMeters: z.number().int().min(0).max(2_000_000).nullable(),
+  /** Instant the requirement was set, used to anchor clock-time wording. */
+  setAt: z.iso.datetime().optional(),
 });
 
 export const candidateSelectionSchema = z.object({

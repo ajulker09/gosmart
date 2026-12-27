@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { HealthResponse } from "@gosmart/shared";
-import { aiRouter } from "./ai/ai.routes.js";
 import { authRouter } from "./auth/auth.routes.js";
+import { conversationsRouter } from "./conversations/conversations.routes.js";
 import { getPrismaClient } from "./database.js";
 import { placesRouter } from "./places/places.routes.js";
 import { routesRouter } from "./routes/routes.routes.js";
@@ -11,8 +11,8 @@ export const app = express();
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "100kb" }));
-app.use("/api/ai", aiRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/conversations", conversationsRouter);
 app.use("/api/places", placesRouter);
 app.use("/api/routes", routesRouter);
 app.use("/api/trips", tripsRouter);

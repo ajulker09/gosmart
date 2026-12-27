@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { RequestBudget, RequestDeadlineError, RequestCancelledError } from "../src/ai/budget.js";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
-import { ConversationStore, createEmptyConversationState } from "../src/ai/conversation.store.js";
+import { createEmptyConversationState } from "../src/ai/conversation.store.js";
+import { MemoryConversationStore as ConversationStore } from "./conversation.fixture.js";
 import type { ModelStep, Turn } from "../src/ai/agent-contracts.js";
 import { GeoapifyRoutingProvider } from "../src/routes/geoapify-routing.provider.js";
 import { aiService } from "../src/ai/ai.service.js";

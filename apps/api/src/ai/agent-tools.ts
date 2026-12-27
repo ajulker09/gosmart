@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { ComputedRoute, LocationResult, TripProposal } from "@gosmart/shared";
 import { formatZonedClock } from "./time-math.js";
@@ -5,9 +6,10 @@ import { isGenericCategoryQuery } from "../places/place-categories.js";
 import { tripIdSchema } from "../trips/trips.validation.js";
 import type { ConversationState, DraftPlace, FunctionCall, ToolReply, Turn } from "./agent-contracts.js";
 import { getClock } from "./clock.js";
+import { TOOL_CACHE_TTL_MS } from "./conversation.store.js";
 import { evaluatePlans, tripTimezone, type RoutePlan } from "./constraint-planning.js";
 import type { StopDurationFact } from "./constraint-engine.js";
-import { invalidateRoutes } from "./draft.js";
+import { invalidateEvidence, invalidateRoutes } from "./draft.js";
 import {
   dedupeCandidates,
   distanceMeters,
@@ -26,7 +28,7 @@ import { toolRegistry, type ToolName } from "./tool-registry.js";
 const empty = z.strictObject({});
 const placeArgs = z.strictObject({ field: z.string().trim().min(1).max(80) });
 const routeArgs = z.strictObject({ baseline: z.boolean().optional() });
-const cacheMs = 15 * 60_000;
+const cacheMs = TOOL_CACHE_TTL_MS;
 const maxCalls = 20;
 
 class ToolError extends Error {
@@ -175,10 +177,11 @@ async function routeFor(turn: Turn, stops: LocationResult[], destination?: Locat
 function matchesRoute(state: ConversationState, route: ComputedRoute, stops: LocationResult[]) {
   const key = signature("compute_route", routeInput(state, stops));
   const cached = state.cache.find(item => item.key === key);
-  return !!cached && Date.now() - cached.at < cacheMs && JSON.stringify(cached.result) === JSON.stringify(route);
+  return !!cached && Date.now() - cached.at < cacheMs && isDeepStrictEqual(cached.result, route);
 }
 
-export function canPropose(state: ConversationState): boolean {
+/** `restoring` skips the live GPS check because device coordinates are never persisted. */
+export function canPropose(state: ConversationState, restoring = false): boolean {
   const { proposal, draft, route } = state;
   if (!proposal || !route || proposal.revision !== state.revision || !(Date.parse(proposal.expiresAt) > Date.now())) return false;
   if (!draft.constraints.every(constraint => proposal.constraintEvaluations?.some(item =>
@@ -186,14 +189,33 @@ export function canPropose(state: ConversationState): boolean {
   ))) return false;
   if (!samePlace(draft.origin?.selected ?? null, proposal.origin)
     || !samePlace(draft.destination?.selected ?? null, proposal.destination)
-    || draft.origin?.selection === "gps" && !samePlace(draft.origin.selected, freshGps(state))
+    || !restoring && draft.origin?.selection === "gps" && !samePlace(draft.origin.selected, freshGps(state))
     || proposal.waypoints.length !== draft.stops.length
-    || JSON.stringify(proposal.route) !== JSON.stringify(route)) return false;
+    || !isDeepStrictEqual(proposal.route, route)) return false;
   return draft.stops.every((stop, index) => {
     const waypoint = proposal.waypoints[index]!;
     return samePlace(stop.selected, waypoint)
       && (stop.minutes === null || stop.minutes * 60 === waypoint.estimatedStopDurationSeconds);
   }) && matchesRoute(state, route, proposal.waypoints);
+}
+
+/** Discard restored route evidence that is no longer backed by fresh tool results. */
+export function revalidateEvidence(state: ConversationState): void {
+  const now = Date.now();
+  state.cache = state.cache.filter(item => now - item.at < cacheMs);
+  const { origin, destination, stops } = state.draft;
+  const endpointsReady = Boolean(origin?.selected && destination?.selected);
+  const selected = stops.flatMap(stop => stop.selected ? [stop.selected] : []);
+  const routeStale = state.route !== null
+    && (!endpointsReady || selected.length !== stops.length || !matchesRoute(state, state.route, selected));
+  const baselineStale = state.baseline !== null && (!endpointsReady || !matchesRoute(state, state.baseline, []));
+  const proposalStale = state.proposal !== null && !canPropose(state);
+  if (routeStale || baselineStale || proposalStale) {
+    invalidateEvidence(state);
+    return;
+  }
+  state.candidateRoutes = state.candidateRoutes.filter(({ route }) =>
+    state.cache.some(item => item.key.startsWith('["compute_route",') && isDeepStrictEqual(item.result, route)));
 }
 
 async function computeRoute(turn: Turn, baseline: boolean) {

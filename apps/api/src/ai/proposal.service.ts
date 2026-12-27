@@ -1,5 +1,7 @@
-import type { CreateTripRequest, TripProposal } from "@gosmart/shared";
-import { conversationStore } from "./conversation.store.js";
+import type { CreateTripRequest, SavedTrip, TripProposal } from "@gosmart/shared";
+import {
+  ConversationConflictError, conversationStore, MAX_CONFIRMED_TRIPS, type ConversationStore,
+} from "./conversation.store.js";
 import { toolRegistry } from "./tool-registry.js";
 
 export class ProposalNotFoundError extends Error {}
@@ -44,14 +46,17 @@ function tripRequest(proposal: TripProposal): CreateTripRequest {
 }
 
 export class ProposalService {
+  constructor(private readonly store: ConversationStore = conversationStore) {}
+
   async confirm(
-    sessionId: string,
+    conversationId: string,
     userId: string,
     proposalId: string,
     revision: number,
     acknowledgeUnknownConstraints = false,
   ) {
-    const state = conversationStore.get(sessionId);
+    let loaded = await this.store.load(userId, conversationId);
+    const { state } = loaded;
     const proposal = state.proposal;
     if (!proposal || proposal.proposalId !== proposalId) throw new ProposalNotFoundError();
     if (proposal.revision !== revision) throw new StaleProposalError();
@@ -66,18 +71,39 @@ export class ProposalService {
       userId, canPersist: true,
     });
     if (!result.success) throw new Error("Proposal persistence failed");
-    const latest = conversationStore.get(sessionId);
-    if (latest.proposal?.proposalId === proposalId && latest.proposal.revision === revision) {
-      conversationStore.set(sessionId, { ...latest, choices: [], status: "confirmed" });
+    const saved = result.data as { trip: SavedTrip; created: boolean };
+    const { tripId } = saved.trip;
+    for (let attempt = 0; ; attempt++) {
+      const latest = loaded.state;
+      const current = latest.proposal?.proposalId === proposalId && latest.proposal.revision === revision;
+      const recorded = latest.confirmedTripIds.includes(tripId);
+      if (recorded && (!current || latest.status === "confirmed" && latest.choices.length === 0)) {
+        return { ...saved, proposal, conversationRevision: loaded.revision };
+      }
+      const next = {
+        ...latest,
+        confirmedTripIds: [...latest.confirmedTripIds.filter(id => id !== tripId), tripId].slice(-MAX_CONFIRMED_TRIPS),
+        ...(current ? { choices: [], status: "confirmed" as const } : {}),
+      };
+      try {
+        const committed = await this.store.commit(userId, conversationId, loaded.revision, next, { messages: [] });
+        return { ...saved, proposal, conversationRevision: committed.revision };
+      } catch (error) {
+        if (!(error instanceof ConversationConflictError) || attempt >= 4) throw error;
+        loaded = await this.store.load(userId, conversationId);
+      }
     }
-    return { ...result.data as { trip: import("@gosmart/shared").SavedTrip; created: boolean }, proposal };
   }
 
-  reject(sessionId: string, proposalId: string, revision: number): void {
-    const state = conversationStore.get(sessionId);
+  async reject(conversationId: string, userId: string, proposalId: string, revision: number): Promise<number> {
+    const loaded = await this.store.load(userId, conversationId);
+    const { state } = loaded;
     if (!state.proposal || state.proposal.proposalId !== proposalId) throw new ProposalNotFoundError();
-    if (state.proposal.revision !== revision) throw new StaleProposalError();
-    conversationStore.set(sessionId, { ...state, proposal: null, choices: [], alternatives: [], status: "idle" });
+    if (state.proposal.revision !== revision || state.status === "confirmed") throw new StaleProposalError();
+    const committed = await this.store.commit(userId, conversationId, loaded.revision, {
+      ...state, proposal: null, choices: [], alternatives: [], status: "idle",
+    }, { messages: [] });
+    return committed.revision;
   }
 }
 

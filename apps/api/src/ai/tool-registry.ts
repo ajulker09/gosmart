@@ -8,7 +8,7 @@ import { TripNotFoundError, tripsService } from "../trips/trips.service.js";
 import { computeRouteRequestSchema, routeCoordinateSchema } from "../routes/routes.validation.js";
 import { createTripSchema, tripIdSchema } from "../trips/trips.validation.js";
 
-const locationSchema = routeCoordinateSchema.extend({
+export const locationSchema = routeCoordinateSchema.extend({
   id: z.string().trim().min(1).max(500), label: z.string().trim().min(1).max(500),
   resultType: z.string(), name: z.string().optional(), addressLine1: z.string().optional(),
   addressLine2: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
@@ -17,7 +17,7 @@ const locationSchema = routeCoordinateSchema.extend({
 }).transform(value => value as LocationResult);
 const measures = { distanceMeters: z.number().nonnegative(), durationSeconds: z.number().nonnegative() };
 const point = z.tuple([routeCoordinateSchema.shape.longitude, routeCoordinateSchema.shape.latitude]);
-const routeSchema = z.object({
+export const routeSchema = z.object({
   geometry: z.object({ type: z.literal("MultiLineString"), coordinates: z.array(z.array(point).min(2)).min(1) }),
   ...measures,
   legs: z.array(z.object({ ...measures, instructions: z.array(z.object({ text: z.string(), ...measures })) })).min(1),

@@ -105,7 +105,11 @@ function modelContext(turn: Turn, previous: Parameters<Model>[1]) {
       baseline: Boolean(state.baseline),
       proposal: proposal && { feasibility: proposal.feasibility, conflicts: proposal.conflicts,
         arrival: proposal.estimatedArrivalAt ? formatZonedClock(new Date(proposal.estimatedArrivalAt), proposal.timezone ?? "UTC") : null,
-        timezone: proposal.timezone },
+        timezone: proposal.timezone,
+        constraints: proposal.constraintEvaluations?.slice(0, 12).map(item => ({
+          type: item.constraintType, status: item.status, required: item.requiredValue.slice(0, 120),
+          actual: item.actualValue?.slice(0, 120) ?? null,
+        })) },
     }),
   };
 }

@@ -36,6 +36,7 @@ export interface ConversationState {
   revision: number;
   status: "idle" | "planning" | "clarifying" | "proposed" | "confirmed";
   cache: { key: string; result: unknown; at: number }[];
+  confirmedTripIds: string[];
 }
 
 export interface Turn {

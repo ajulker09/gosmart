@@ -1,10 +1,16 @@
-import type { AiChatResponse, LocationResult } from "@gosmart/shared";
+import { randomUUID } from "node:crypto";
+import type { AiChatResponse, ConversationTurnResponse, LocationResult } from "@gosmart/shared";
 import { z } from "zod";
 import { aiService } from "./ai.service.js";
-import { conversationStore, type ConversationStore, type CurrentLocationStatus } from "./conversation.store.js";
+import { userIntentSchema } from "./ai.schemas.js";
+import {
+  clarificationOptionSchema, ConversationConflictError, conversationStore, tripProposalSchema,
+  type ConversationStore, type CurrentLocationStatus, type LoadedConversation, type NewConversationMessage,
+} from "./conversation.store.js";
+import { autoTitle } from "./conversation-title.js";
 import { RequestBudget } from "./budget.js";
-import { applyUpdate, chooseOption, draftSummary, invalidateRoutes, proposalChoices, setQuestion } from "./draft.js";
-import { canPropose, executeTool } from "./agent-tools.js";
+import { applyUpdate, chooseOption, draftSummary, invalidateEvidence, proposalChoices, setQuestion } from "./draft.js";
+import { canPropose, executeTool, revalidateEvidence } from "./agent-tools.js";
 import type { FunctionCall, Model, ToolReply, Turn } from "./agent-contracts.js";
 
 export { StaleChoiceError } from "./draft.js";
@@ -15,7 +21,22 @@ interface ChatRequestOptions {
   continuePlanning?: boolean;
   locationStatus?: CurrentLocationStatus | null;
   currentLocationCapturedAt?: string | null;
+  expectedRevision?: number;
+  requestId?: string;
+  /** Snapshot already authorized by `prepare`. */
+  prepared?: LoadedConversation;
 }
+
+const responseSchema = z.looseObject({
+  message: z.string().trim().min(1),
+  intent: userIntentSchema,
+  tripIntent: z.unknown(),
+  clarificationQuestion: z.string().nullable(),
+  proposal: tripProposalSchema.nullable(),
+  options: z.array(clarificationOptionSchema).optional(),
+  locationRequest: z.object({ purpose: z.literal("origin") }).nullable(),
+  destinationQuery: z.string().optional(),
+});
 
 const ask = z.strictObject({ field: z.string().optional(), question: z.string().trim().min(1).max(500) });
 const present = z.strictObject({ message: z.string().trim().max(1000).optional() });
@@ -24,13 +45,16 @@ const MAX_ACTIONS = 24;
 
 function updateGPS(turn: Turn, location: LocationResult | null, options: ChatRequestOptions) {
   const { state } = turn;
-  const previous = state.gps?.location;
+  const origin = state.draft.origin?.selection === "gps" ? state.draft.origin : null;
+  const previous = state.gps?.location ?? origin?.selected ?? null;
   const failed = options.locationStatus && options.locationStatus !== "resolved";
   if (failed) {
     state.gps = null;
     state.gpsStatus = options.locationStatus!;
   } else if (location) {
-    const capturedAt = options.currentLocationCapturedAt ?? state.gps?.capturedAt ?? new Date().toISOString();
+    const supplied = options.currentLocationCapturedAt ? Date.parse(options.currentLocationCapturedAt) : Date.now();
+    // Tolerate a small amount of client clock skew.
+    const capturedAt = new Date(supplied > Date.now() && supplied - Date.now() <= 60_000 ? Date.now() : supplied).toISOString();
     state.gps = { location: { ...location, resultType: "gps" }, capturedAt };
     state.gpsStatus = "resolved";
   }
@@ -38,12 +62,16 @@ function updateGPS(turn: Turn, location: LocationResult | null, options: ChatReq
     state.gps = null;
     state.gpsStatus = "stale";
   }
+  if (!origin) return;
   const next = state.gps?.location;
-  if (state.draft.origin?.selection === "gps" &&
-      (previous?.latitude !== next?.latitude || previous?.longitude !== next?.longitude)) {
-    state.draft.origin.selected = null;
-    state.draft.origin.candidates = [];
-    invalidateRoutes(state);
+  if (previous && next && previous.latitude === next.latitude && previous.longitude === next.longitude) {
+    state.gps!.location = { ...next, id: previous.id };
+    return;
+  }
+  if (previous || next) {
+    origin.selected = null;
+    origin.candidates = [];
+    invalidateEvidence(state);
   }
 }
 
@@ -175,20 +203,36 @@ export class AiChatService {
 
   constructor(private readonly store: ConversationStore, private readonly model: Model) {}
 
+  /** Authorize access and reject stale or repeated requests before any model work. */
+  async prepare(
+    userId: string, conversationId: string, expectedRevision?: number, requestId?: string,
+  ): Promise<LoadedConversation> {
+    const loaded = await this.store.load(userId, conversationId);
+    if (expectedRevision !== undefined && loaded.revision !== expectedRevision) throw new ConversationConflictError();
+    if (requestId !== undefined && await this.store.hasRequest(userId, conversationId, requestId)) {
+      throw new ConversationConflictError();
+    }
+    return loaded;
+  }
+
   async chat(
-    sessionId: string, userId: string, message: string, currentLocation: LocationResult | null,
+    conversationId: string, userId: string, message: string, currentLocation: LocationResult | null,
     options: ChatRequestOptions = {},
-  ): Promise<AiChatResponse> {
+  ): Promise<ConversationTurnResponse> {
     const budget = options.budget ?? new RequestBudget();
-    const previous = this.queues.get(sessionId) ?? Promise.resolve();
+    const queueKey = `${userId}:${conversationId}`;
+    const previous = this.queues.get(queueKey) ?? Promise.resolve();
     const work = previous.then(async () => {
       budget.remaining();
-      const state = this.store.get(sessionId);
+      const { state, revision } = options.prepared
+        ?? await this.prepare(userId, conversationId, options.expectedRevision, options.requestId);
+      budget.remaining();
       const turn: Turn = {
         state, userId, message, budget, attempts: new Map(),
         intent: "general_conversation", locationRequest: false,
       };
       updateGPS(turn, currentLocation, options);
+      revalidateEvidence(state);
       const gpsCallId = options.continuePlanning && state.history.at(-2)?.content === message
         ? state.pending?.gpsCallId : undefined;
       const continuation = Boolean(gpsCallId);
@@ -200,19 +244,42 @@ export class AiChatService {
         ? reply(turn, "Review this alternative before confirming.", true)
         : await runActions(turn, this.model, gpsCallId);
       budget.remaining();
-      if (continuation) state.history.pop();
-      else state.history.push({ role: "user", content: turn.message });
-      state.history.push({ role: "assistant", content: result.message });
-      this.store.set(sessionId, state);
-      return result;
+      responseSchema.parse(result);
+      const assistant: NewConversationMessage = {
+        role: "assistant",
+        content: result.message,
+        metadata: {
+          intent: result.intent,
+          clarificationQuestion: result.clarificationQuestion,
+          ...(result.proposal
+            ? { proposalId: result.proposal.proposalId, proposalRevision: result.proposal.revision } : {}),
+          options: result.options ?? [],
+        },
+      };
+      const messages: NewConversationMessage[] = continuation
+        ? [assistant] : [{ role: "user", content: turn.message }, assistant];
+      return { state, revision, result, messages, continuation, title: autoTitle(state, turn.message) };
     });
-    const bounded = budget.wait(work);
-    const settled = bounded.then(() => undefined, () => undefined);
-    this.queues.set(sessionId, settled);
+    const completed = (async (): Promise<ConversationTurnResponse> => {
+      const planned = await budget.wait(work);
+      budget.remaining();
+      // The commit checks the budget inside its transaction. Once it succeeds,
+      // the stored turn is reported even if the deadline passes afterwards.
+      const committed = await this.store.commit(userId, conversationId, planned.revision, planned.state, {
+        requestId: options.requestId ?? randomUUID(),
+        messages: planned.messages,
+        replaceLastAssistant: planned.continuation,
+        autoTitle: planned.title,
+        assertActive: () => { budget.remaining(); },
+      });
+      return { ...planned.result, ...committed };
+    })();
+    const settled = completed.then(() => undefined, () => undefined);
+    this.queues.set(queueKey, settled);
     try {
-      return await bounded;
+      return await completed;
     } finally {
-      if (this.queues.get(sessionId) === settled) this.queues.delete(sessionId);
+      if (this.queues.get(queueKey) === settled) this.queues.delete(queueKey);
       if (!options.budget) budget.close();
     }
   }
