@@ -209,3 +209,76 @@ export interface ProposalConfirmationResponse {
   proposalId: string;
   revision: number;
 }
+
+export const CONVERSATION_TITLE_MAX_LENGTH = 80;
+
+export interface ConversationSummary {
+  conversationId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConversationMessageRecord {
+  messageId: string;
+  position: number;
+  role: "user" | "assistant";
+  content: string;
+  /** Selectable options. Only the latest assistant message carries actionable options. */
+  options: ClarificationOption[];
+  createdAt: string;
+}
+
+export type ConversationStatus = "idle" | "clarifying" | "proposed" | "confirmed";
+
+export interface ConversationDetail {
+  conversation: ConversationSummary;
+  /** Revision of the persisted AI state. */
+  revision: number;
+  /** Messages in ascending position order. */
+  messages: ConversationMessageRecord[];
+  hasEarlierMessages: boolean;
+  status: ConversationStatus;
+  tripIntent: unknown;
+  clarificationQuestion: string | null;
+  /** Pending proposal that is still valid. */
+  proposal: TripProposal | null;
+  /** True when a stored proposal can no longer be shown and must be recalculated. */
+  proposalExpired: boolean;
+  /** The saved trip most recently confirmed in this conversation, while it is the current plan. */
+  confirmedTrip: SavedTrip | null;
+  destinationQuery?: string;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  nextCursor: string | null;
+}
+
+export interface ConversationResponse {
+  conversation: ConversationSummary;
+}
+
+export interface ConversationMessagesResponse {
+  messages: ConversationMessageRecord[];
+  hasEarlierMessages: boolean;
+}
+
+export interface RenameConversationRequest {
+  title: string;
+}
+
+export interface ConversationTurnResponse extends AiChatResponse {
+  conversation: ConversationSummary;
+  revision: number;
+  /** Messages written by this turn. A GPS continuation replaces the previous assistant message. */
+  messages: ConversationMessageRecord[];
+}
+
+export interface ConversationProposalResponse extends ProposalConfirmationResponse {
+  conversationRevision: number;
+}
+
+export interface ConversationRevisionResponse {
+  conversationRevision: number;
+}
