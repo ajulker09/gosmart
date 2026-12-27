@@ -256,7 +256,7 @@ Search, directions, route rendering, and planning controls remain outside this s
 
 ## 031 — Combined intent and execution plan with a shared chat budget
 
-Stage 13.1 supersedes the timing and interaction policy below. A 10-second target now measures responsiveness. The configurable planning deadline defaults to 60 seconds. The browser opts into newline-delimited JSON for actual phase changes and a terminal result. Session-scoped choice IDs allow verified selections without repeating model or provider calls. Explicit confirmation remains a separate operation. The [live results](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md) show the cost of allowing slower calls to finish.
+Stage 13.1 supersedes the timing and interaction policy below. A 10-second target now measures responsiveness. The configurable planning deadline defaults to 60 seconds. The browser opts into newline-delimited JSON for actual phase changes and a terminal result. Session-scoped choice IDs allow verified selections without repeating model or provider calls. Explicit confirmation remains a separate operation. Historical measurements are available in the Stage 13 report at commit `ff299b2`.
 
 Accepted for Stage 13. This supersedes the timing and initial model-call decisions in 028 and 030. One structured response supplies changes and a compact plan. The reducer and plan validator run before execution. The model still chooses tools, dependencies and order. A failed or incomplete plan can trigger two revised plans. GPS and numbered candidate replies reuse pending state. The model receives two recent messages and selected location summaries. The prompt version is explicit.
 
@@ -264,7 +264,7 @@ The Boston baseline spent 5.72 seconds in two model calls and 7.15 seconds on se
 
 The 9.8-second budget starts after authentication and request validation. It covers queueing, model calls, tools, evaluation and response preparation. The browser allows 10 seconds per fetch. Disconnect and deadline abort upstream work. A bounded checkpoint preserves validated intent and completed results before expiry. The server checks the budget before state writes. A fresh request is necessary for continuation. The application gives a clarification, a location request, a proposal or an actionable fallback without background planning.
 
-The server limits chat to 20 requests per user and 60 per IP per minute, one active request per user and eight per process. Development diagnostics use an explicit performance field list. The model receives trip context and provider labels for reasoning. Logs exclude those fields. The same-process cache and rate limits suit the current single-process deployment. See the [performance report](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md).
+The server limits chat to 20 requests per user and 60 per IP per minute, one active request per user and eight per process. Development diagnostics use an explicit performance field list. The model receives trip context and provider labels for reasoning. Logs exclude those fields. The same-process cache and rate limits suit the current single-process deployment. See the [current agent report](AI_OVERHAUL_REPORT.md) for the subsequent architecture.
 
 ## 032 — Proposal previews are reversible on the dashboard
 
@@ -273,3 +273,9 @@ The server limits chat to 20 requests per user and 60 per IP per minute, one act
 **Decision:** The dashboard treats an AI proposal as a temporary preview. When the first proposal appears, it records the previously displayed saved trip, if any. Replacement proposals keep that record. Discarding the preview restores the saved trip or clears the route. Rejection clears the preview immediately and releases the server proposal in the background before the next chat request. Cancelling an in-progress planning request also discards a pending proposal, because the server may already have replaced it. The chat remembers settled proposal revisions and ignores late or repeated responses for them.
 
 **Rationale:** The preview previously overwrote the displayed trip and stayed on the map after rejection. Keeping this lifecycle in the browser fixes the stale state without changing the planning architecture.
+
+## 033 — Native conversational actions
+
+The conversational agent supersedes the graph-based planning decision in 031. Each model response requests native functions, asks for clarification, presents a verified proposal or answers conversationally. The next response sees the actual tool results and current session draft. Stable stop IDs bind verification and visit durations through edits.
+
+The server validates changes, chooses coordinates from verified state and applies the existing constraint engine. A session-local draft and bounded cache allow continuation. A restart can lose pending work. The agent may take several calls, so the ten-second target remains advisory. Confirmation stays separate from model authorization. See the [overhaul report](AI_OVERHAUL_REPORT.md).

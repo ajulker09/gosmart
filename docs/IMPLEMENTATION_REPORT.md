@@ -1,6 +1,6 @@
-# GoSmart implementation through Stage 13.1
+# GoSmart implementation with conversational AI
 
-The application combines a React dashboard, Express API and shared TypeScript contracts. The current implementation is on branch `feature/ai-integration` at code commit `c41ee8a`. The [performance report](STAGE_13_PERFORMANCE_RELIABILITY_REPORT.md) records the live runs and outstanding limitations.
+The application combines a React dashboard, Express API and shared TypeScript contracts. The conversational agent is on branch `feature/conversational-ai` at code commit `87e3fb6`. The [overhaul report](AI_OVERHAUL_REPORT.md) records the live runs and limitations.
 
 ## Foundation and product
 
@@ -15,11 +15,11 @@ The application combines a React dashboard, Express API and shared TypeScript co
 
 ## Agentic planning and constraints
 
-The server parses structured OpenAI changes, reduces them into session state, validates the model's tool plan and executes the dependency graph. The registry resolves places and computes verified routes. Application code handles ambiguity and candidate selection. A pending proposal requires authenticated confirmation with a matching revision. Infeasible proposals are blocked and unknown hard constraints require acknowledgement. The database stores confirmed trips and evaluated constraints. Chat history and candidates live in process memory. [Orchestrator](../apps/api/src/ai/agent-orchestrator.ts) · [Confirmation](../apps/api/src/ai/proposal.service.ts)
+The OpenAI Responses API selects native functions iteratively. The backend validates edits to a session draft, resolves verified locations and returns actual tool evidence to the model. Stop IDs survive reordering. The agent can ask a question, inspect alternatives or present a verified route. Only a matching authenticated proposal revision can be confirmed. Infeasible trips are blocked and unknown hard constraints require acknowledgement. [Chat service](../apps/api/src/ai/ai-chat.service.ts) · [Confirmation](../apps/api/src/ai/proposal.service.ts)
 
 The deterministic engine evaluates arrival, stop duration, detour, available budget evidence, accessibility, fuel range and opening hours. Bounded ranking compares feasible alternatives using supported preferences. Provider evidence can be missing. The implementation has limited optimization objectives and no global optimum guarantee. [Constraint engine](../apps/api/src/ai/constraint-engine.ts) · [Optimizer](../apps/api/src/ai/route-optimizer.ts)
 
-Stage 13 combined intent and initial planning, introduced bounded parallel reads, reused pending plans for GPS and numbered choices, added deadline enforcement and cancellation, and replaced detailed chat logging with operational metrics. The browser restores failed requests and lets users search for a destination manually. The implementation retains explicit confirmation and the existing constraint solver.
+The agent uses compact role-labelled history, a current draft summary and state-specific tools. The browser supports GPS continuation, cancellation, interactive choices, preview cleanup and manual Directions. The temporary acknowledgement mode and former graph planner have been removed.
 
 ## Interface polish and proposal cleanup
 
@@ -29,12 +29,8 @@ Rejecting a proposal, cancelling planning while one is pending, or receiving a l
 
 ## Verification and limits
 
-Stage 13.1 replaced the 9.8-second cutoff with a 10-second target and a configurable 60-second maximum. The browser streams planning phases and supports cancellation. Session-scoped buttons resume stored choices for places, delegation, evaluated alternatives and explicit changes to supported conflicting limits. Typed responses remain available. The validator checks stop identity and route prerequisites. The constraint engine checks verified waypoint order.
+The isolated suite passed 139 backend and 67 frontend tests. Type checks and production builds passed. Headless Chrome used live OpenAI and Geoapify with synthetic accounts and emulated GPS. The six representative journeys included candidate selection, preserved stop duration and time limits after an edit, deadline conflict removal, confirmation, History and rejection. An additional along-route comparison returned two evaluated arrivals and retained the conflict after alternative selection.
 
-On December 27, 2026, the configured Luna model and real Geoapify calls in Chrome produced a London route in 18.94 seconds after a geocode timeout and replan. Toronto GPS and nearby coffee took 5.41 seconds in the browser. The mall and gas trip accepted a typed name and a button without further model calls. A three-stop conflict returned an 88-minute estimate against a 20-minute deadline. Some plans still failed validation after two revisions. The original assessment timeout target remains unmet for slower requests.
-
-The current suite passed 170 backend and 67 frontend tests. Type checks, production builds and Git diff checks passed. Browser checks covered desktop and mobile layouts, map resizing, a live proposal rejection, and replayed cancellation, replacement and saved-trip restoration flows. The results below describe the earlier Stage 13 run.
-
-The isolated PostgreSQL suite passed 165 backend and 56 frontend tests. Type checks, production build, schema validation and isolated migration status passed. Headless Chrome exercised live OpenAI and Geoapify with emulated GPS, confirmation, History, navigation start and timeout fallback. Physical GPS and full live navigation remain unverified. Provider delays and ambiguous matches can require multiple turns. The database preference, planning-session and evaluation-event tables remain schema-only for these workflows.
+The 10-second target was exceeded on several turns. A 60-second configurable request deadline allows longer work. Physical GPS and exhaustive provider coverage remain unverified. The database preference, planning-session and evaluation-event tables remain schema-only for these workflows.
 
 For setup, follow the [README](../README.md), start PostgreSQL and deploy migrations before registration. The [decisions](decisions.md) and [testing notes](testing.md) describe the design and suite. The earlier assessment audit predates this stage.
