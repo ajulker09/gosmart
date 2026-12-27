@@ -15,6 +15,11 @@ function place(id: string, name: string, latitude: number, longitude: number, la
 }
 
 describe("location resolution", () => {
+  it("excludes an unrelated landmark sharing only one word and a city", () => {
+    const requested = { ...place("a", "Westminster Abbey", 51, 0), city: "London" };
+    const unrelated = { ...place("b", "Abbey Road Studios", 51, 0), city: "London" };
+    expect(filterRelevantCandidates("Westminster Abbey London", [unrelated, requested])).toEqual([requested]);
+  });
   it("recognizes current-location references without treating named places as GPS", () => {
     expect(isCurrentLocationQuery("my current location")).toBe(true);
     expect(isCurrentLocationQuery("from here")).toBe(true);

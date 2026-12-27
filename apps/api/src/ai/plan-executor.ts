@@ -455,9 +455,8 @@ async function executeNearbyStep(
         destination: { latitude: destination.latitude, longitude: destination.longitude },
         waypoints: [
           ...options.intent.waypoints
-            .map((_, index) => findLocation(state.locations, `waypoint:${index}`)?.selected)
+            .map((_, index) => field === `waypoint:${index}` ? candidate.location : findLocation(state.locations, `waypoint:${index}`)?.selected)
             .filter((location): location is LocationResult => Boolean(location)),
-          candidate.location,
         ].map((location) => ({ latitude: location.latitude, longitude: location.longitude })),
     })));
     for (const [index, evaluated] of routes.entries()) {

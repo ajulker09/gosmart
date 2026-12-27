@@ -126,6 +126,18 @@ export function validateExecutionPlan(
   locations: PlanLocationHint[] = [],
 ): { ok: true; value: ValidatedExecutionPlan } | { ok: false; issues: PlanValidationIssue[] } {
   const issues: PlanValidationIssue[] = [];
+  plan = structuredClone(plan);
+  for (const step of plan.steps) {
+    const args = step.arguments;
+    if (args.field !== "waypoint" || !args.query ||
+        !["geocode_place", "search_nearby_places"].includes(step.tool)) continue;
+    const matches = intent.waypoints.flatMap((waypoint, index) =>
+      textsRelate(args.query!, waypoint.location.text) ? [index] : []);
+    if (matches.length === 1) args.waypointIndex = matches[0]!;
+    else if (!matches.includes(args.waypointIndex ?? -1)) {
+      issues.push({ stepId: step.id, message: "Identify the requested stop by its exact query and zero-based index." });
+    }
+  }
   const ids = new Set<string>();
 
   for (const step of plan.steps) {
@@ -198,7 +210,7 @@ export function validateExecutionPlan(
         (step.tool === "search_nearby_places" && (
           step.arguments.query === waypoint.location.text ||
           step.arguments.category === waypoint.location.text ||
-          step.arguments.searchMode === "along_route"
+          (step.arguments.field === "waypoint" && step.arguments.waypointIndex === index)
         )),
       );
       if (!resolved && !planned) {
@@ -223,6 +235,33 @@ export function validateExecutionPlan(
   }
 
   const orderedSteps = topologicalSort(plan.steps);
+  if (orderedSteps) {
+    let hasRoute = false;
+    const known = new Set(locations.filter(location => location.selected).map(location => location.field));
+    for (const step of orderedSteps) {
+      const args = step.arguments;
+      if (args.proximityFrom === "route_sample" && !hasRoute) {
+        issues.push({ stepId: step.id, message: "A route sample requires a preceding baseline route." });
+      }
+      if (step.tool === "compute_route") {
+        if (!known.has("origin") || !known.has("destination")) {
+          issues.push({ stepId: step.id, message: "Route after resolving both endpoints." });
+        }
+        if (args.includeWaypoints !== false && intent.waypoints.some((_, i) => !known.has(`waypoint:${i}`))) {
+          issues.push({ stepId: step.id, message: "Final route must follow all stop resolutions." });
+        }
+        hasRoute = true;
+      }
+      if (step.tool === "geocode_place" || step.tool === "search_nearby_places") {
+        if (args.field === "waypoint") known.add(`waypoint:${args.waypointIndex ?? 0}`);
+        else if (args.field) known.add(args.field);
+        else if (args.searchMode === "along_route") {
+          const index = intent.waypoints.findIndex(w => w.location.text === args.query);
+          if (index >= 0) known.add(`waypoint:${index}`);
+        } else known.add("destination");
+      }
+    }
+  }
   if (!orderedSteps) {
     issues.push({ stepId: null, message: "Plan dependencies contain a cycle." });
   }

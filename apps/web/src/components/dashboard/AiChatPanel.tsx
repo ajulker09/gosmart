@@ -1,9 +1,20 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { LocationResult, SavedTrip, TripProposal } from "@gosmart/shared";
+import type { ClarificationOption, PlanningPhase, LocationResult, SavedTrip, TripProposal } from "@gosmart/shared";
 import { confirmProposal, rejectProposal, sendChatMessage, type ChatLocationPayload } from "../../api/ai";
 import { requestBrowserLocation } from "../map/geolocation";
 
+const progressText: Record<PlanningPhase, string> = {
+  understanding: "Understanding your request…",
+  locations: "Searching for locations…",
+  routes: "Calculating routes…",
+  constraints: "Checking constraints…",
+  replanning: "Revising the plan…",
+};
+
+const icons = { place: "⌖", closest: "◎", delegate: "✦", route: "↗", conflict: "⚠" };
+
 interface ChatMessage {
+  options?: ClarificationOption[];
   id: number;
   role: "user" | "assistant";
   text: string;
@@ -45,9 +56,19 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
 } = {}) {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [progress, setProgress] = useState<PlanningPhase | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nextMessageId = useRef(0);
+  const transcript = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = transcript.current;
+    if (!panel) return;
+    const latest = panel.querySelector("li:last-child");
+    panel.scrollTop = latest && latest.clientHeight > panel.clientHeight
+      ? panel.scrollHeight - latest.clientHeight
+      : panel.scrollHeight;
+  }, [messages, progress, isLoading]);
   const [proposal, setProposal] = useState<TripProposal | null>(null);
   const [proposalStatus, setProposalStatus] = useState<"idle" | "working">("idle");
   const [destinationQuery, setDestinationQuery] = useState("");
@@ -68,7 +89,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     signal.throwIfAborted();
     if (location.status !== "granted") {
       return sendChatMessage(message, gpsLocationRef.current, {
-        signal, continuePlanning: true,
+        signal, onProgress: setProgress, continuePlanning: true,
         locationStatus: location.status,
       });
     }
@@ -89,15 +110,19 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     );
     gpsLocationRef.current = payload;
     return sendChatMessage(message, payload, {
-      signal, continuePlanning: true,
+      signal, onProgress: setProgress, continuePlanning: true,
       locationStatus: "granted",
     });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const message = input.trim();
-    if (!message || isLoading) return;
+    await submit(input.trim());
+  }
+
+  async function submit(message: string, optionId?: string) {
+    if (!message || active.current || proposalStatus === "working") return;
+    setProgress(null);
 
     setMessages((current) => [
       ...current,
@@ -106,33 +131,35 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     const controller = new AbortController();
     active.current = controller;
     setDestinationQuery("");
-    setInput("");
+    if (!optionId) setInput("");
     setError(null);
     setIsLoading(true);
 
     try {
-      const initial = await sendChatMessage(message, gpsLocationRef.current, { signal: controller.signal });
+      const initial = await sendChatMessage(message, gpsLocationRef.current, { signal: controller.signal, onProgress: setProgress, ...(optionId ? { optionId } : {}) });
       const response = await resolveLocationIfNeeded(message, initial);
       controller.signal.throwIfAborted();
       setDestinationQuery(response.destinationQuery ?? "");
-      if (response.destinationQuery && !response.clarificationQuestion) setInput(message);
+      if (!optionId && response.destinationQuery && !response.clarificationQuestion) setInput(message);
       setMessages((current) => [
         ...current,
         {
           id: nextMessageId.current++,
           role: "assistant",
           text: response.message,
+          options: response.options ?? [],
         },
       ]);
       setProposal(response.proposal);
       onProposalChange(response.proposal);
     } catch (requestError) {
-      if (controller.signal.aborted) return;
-      setInput(message);
+      if (active.current !== controller) return;
+      if (!optionId) setInput(message);
       if (requestError instanceof Error && "destinationQuery" in requestError && typeof requestError.destinationQuery === "string") {
         setDestinationQuery(requestError.destinationQuery);
       }
       setError(
+        controller.signal.aborted ? "Planning cancelled. You can retry or use Directions." :
         requestError instanceof DOMException && requestError.name === "TimeoutError"
           ? "AI response timed out. Please try again."
           : requestError instanceof Error
@@ -140,7 +167,10 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
             : "AI chat is temporarily unavailable. Please try again.",
       );
     } finally {
-      if (!controller.signal.aborted) setIsLoading(false);
+      if (active.current === controller) {
+        active.current = null;
+        setIsLoading(false);
+      }
     }
   }
 
@@ -148,7 +178,12 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     if (!proposal) return;
     if (proposal.feasibility === "infeasible" || (proposal.canConfirm === false && !acknowledgeUnknownConstraints)) return;
     setProposalStatus("working"); setError(null);
-    try { const trip = await confirmProposal(proposal, acknowledgeUnknownConstraints); onTripConfirmed(trip); setProposal(null); }
+    try {
+      const trip = await confirmProposal(proposal, acknowledgeUnknownConstraints);
+      onTripConfirmed(trip);
+      setProposal(null);
+      setMessages(current => current.map(item => ({ ...item, options: [] })));
+    }
     catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Trip confirmation failed."); }
     finally { setProposalStatus("idle"); }
   }
@@ -156,14 +191,19 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
   async function handleReject() {
     if (!proposal) return;
     setProposalStatus("working"); setError(null);
-    try { await rejectProposal(proposal); setProposal(null); onProposalChange(null); }
+    try {
+      await rejectProposal(proposal);
+      setProposal(null);
+      onProposalChange(null);
+      setMessages(current => current.map(item => ({ ...item, options: [] })));
+    }
     catch (requestError) { setError(requestError instanceof Error ? requestError.message : "Proposal rejection failed."); }
     finally { setProposalStatus("idle"); }
   }
 
   return (
     <section aria-label="AI Chat" className="flex h-full min-h-0 flex-col bg-white">
-      <div aria-live="polite" className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div ref={transcript} aria-live="polite" className="min-h-0 flex-1 overflow-y-auto p-4">
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center text-center">
             <div className="max-w-xs">
@@ -192,17 +232,34 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
               >
                 <span className="sr-only">{message.role === "user" ? "You" : "GoSmart"}: </span>
                 {message.text}
+                {message.options?.length ? (
+                  <div className="mt-2 grid gap-2">
+                    {message.options.map(option => (
+                      <button key={option.id} type="button"
+                        disabled={isLoading || proposalStatus === "working" || message.id !== messages.at(-1)?.id}
+                        onClick={() => void submit(option.label, option.id)}
+                        className="flex gap-2 rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-blue-500 disabled:opacity-50">
+                        <span aria-hidden="true" className="text-blue-700">{icons[option.kind]}</span>
+                        <span className="min-w-0 break-words">
+                          <span className="block font-medium">{option.label}</span>
+                          <span className="block text-xs text-slate-600">{option.description}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </li>
             ))}
             {isLoading ? (
               <li className="w-fit rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-500">
-                GoSmart is responding…
+                {progress ? progressText[progress] : "GoSmart is responding…"}
+                <button type="button" className="ml-2 text-blue-700 underline" onClick={() => active.current?.abort()}>Cancel</button>
               </li>
             ) : null}
           </ol>
         )}
       </div>
-      <form onSubmit={(event) => void handleSubmit(event)} className="shrink-0 border-t border-slate-200 bg-white p-4">
+      <form onSubmit={(event) => void handleSubmit(event)} className="max-h-[55%] shrink-0 overflow-y-auto border-t border-slate-200 bg-white p-4">
         {proposal ? (
           <section aria-label="AI trip proposal" className="mb-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
             <p className="font-semibold text-slate-900">Trip proposal · revision {proposal.revision}</p>
@@ -245,11 +302,11 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
             ) : null}
             <div className="mt-3 flex gap-2">
               {proposal.feasibility === "infeasible" ? null : proposal.requiresUnknownAcknowledgement ? (
-                <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm(true)} className="rounded-md bg-amber-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Acknowledge unverified constraints and confirm</button>
+                <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleConfirm(true)} className="rounded-md bg-amber-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Acknowledge unverified constraints and confirm</button>
               ) : (
-                <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
+                <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleConfirm()} className="rounded-md bg-blue-600 px-3 py-2 font-medium text-white disabled:bg-slate-300">Confirm trip</button>
               )}
-              <button type="button" disabled={proposalStatus === "working"} onClick={() => void handleReject()} className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 disabled:text-slate-400">Reject</button>
+              <button type="button" disabled={isLoading || proposalStatus === "working"} onClick={() => void handleReject()} className="rounded-md border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 disabled:text-slate-400">Reject</button>
             </div>
           </section>
         ) : null}
@@ -272,7 +329,7 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
           <button
             type="submit"
             aria-label="Send message"
-            disabled={isLoading || !input.trim()}
+            disabled={isLoading || proposalStatus === "working" || !input.trim()}
             className="grid h-9 w-9 place-items-center rounded-full bg-blue-600 text-white transition hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300"
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

@@ -380,7 +380,14 @@ export function dedupeCandidates(locations: LocationResult[]): LocationResult[] 
 
 export function filterRelevantCandidates(query: string, locations: LocationResult[]): LocationResult[] {
   if (tokens(query).length <= 1) return locations;
-  return locations.filter((location) => queryCoverage(query, location) > 0);
+  return locations.filter(location => {
+    const geography = new Set(tokens([location.city, location.state, location.country].join(" ")));
+    const requested = tokens(query).filter(token => !geography.has(token) && token !== "the" && token !== "an");
+    const evidence = new Set(tokens(locationSearchText(location)));
+    // A city or one shared landmark word alone is weak evidence.
+    return requested.length === 0 || requested.every(token => evidence.has(token)) ||
+      (requested.length >= 3 && requested.filter(token => evidence.has(token)).length / requested.length >= 0.75);
+  });
 }
 
 export function queryMentionsCity(query: string | null | undefined, city: string | null | undefined): boolean {
@@ -410,22 +417,14 @@ export function clarificationForCandidates(
 ): string {
   const label = field === "origin" ? "starting point" : field === "destination" ? "place" : "stop";
   const place = query.trim().replace(/^(the|a|an)\s+/i, "") || label;
-  const lines = candidates
-    .slice(0, 5)
-    .map((candidate) => {
-      const name = candidate.location.name ?? candidate.location.label;
-      return name === candidate.location.label
-        ? `${candidate.rank}. ${name}`
-        : `${candidate.rank}. ${name} — ${candidate.location.label}`;
-    });
   const closestOffer = options.offerClosest === false ? "" : " I can also choose the closest one.";
   if (options.unresolved) {
-    return `I still need you to pick a ${place}, or tell me to choose one.${closestOffer}\n${lines.join("\n")}`;
+    return `I still need you to pick a ${place}, or tell me to choose one.${closestOffer}`;
   }
   if (candidates.length === 1) {
-    return `I found one possible ${place}. Is this the one you meant?\n${lines.join("\n")}`;
+    return `I found one possible ${place}. Is this the one you meant?`;
   }
-  return `Which ${place} would you prefer?${closestOffer}\n${lines.join("\n")}`;
+  return `Which ${place} would you prefer?${closestOffer}`;
 }
 
 export function displayName(location: LocationResult): string {

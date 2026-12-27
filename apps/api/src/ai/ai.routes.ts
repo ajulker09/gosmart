@@ -1,6 +1,5 @@
 import { rateLimit } from "express-rate-limit";
-import { RequestBudget, RequestCancelledError, RequestDeadlineError } from "./budget.js";
-import { PROMPT_VERSION } from "./ai.service.js";
+import { RequestBudget, RequestCancelledError, RequestDeadlineError, SOFT_TARGET_MS } from "./budget.js";
 import { Router } from "express";
 import {
   requireAuthentication,
@@ -9,8 +8,9 @@ import {
 import {
   AiInvalidOutputError,
   AiServiceTimeoutError,
+  PROMPT_VERSION,
 } from "./ai.service.js";
-import { aiChatService } from "./ai-chat.service.js";
+import { aiChatService, StaleChoiceError } from "./ai-chat.service.js";
 import { conversationStore } from "./conversation.store.js";
 import { chatMessageSchema } from "./ai.validation.js";
 import { z } from "zod";
@@ -74,6 +74,21 @@ aiRouter.post(
     active.add(userId);
     const budget = new RequestBudget();
     let outcome = "error";
+    const stream = request.get("Accept") === "application/x-ndjson";
+    if (stream) {
+      response.set({
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "no-store",
+        "X-Planning-Timeout-Ms": String(budget.durationMs),
+      });
+      budget.onProgress = phase => {
+        if (!response.destroyed) response.write(JSON.stringify({ phase }) + "\n");
+      };
+    }
+    function finish(status: number, body: object) {
+      if (stream && response.headersSent) response.end(JSON.stringify({ status, body }) + "\n");
+      else response.status(status).json(body);
+    }
     const cancel = () => { if (!response.writableEnded) budget.cancel(); };
     response.once("close", cancel);
     try {
@@ -90,6 +105,7 @@ aiRouter.post(
         incomingLocation,
         {
           budget,
+          optionId: parsed.data.optionId,
           continuePlanning: parsed.data.continuePlanning ?? false,
           locationStatus,
           currentLocationCapturedAt: parsed.data.currentLocation?.capturedAt ?? null,
@@ -100,8 +116,9 @@ aiRouter.post(
         : result.proposal ? "proposal" : result.clarificationQuestion ? "clarification"
         : budget.failure ?? (result.intent === "plan_trip" ? "fallback" : "reply");
       const destination = result.tripIntent.destination?.text;
-      response.json({
+      finish(200, {
         ...(destination && !result.proposal && !result.locationRequest ? { destinationQuery: destination } : {}),
+        options: result.updatedState.choices?.map(choice => choice.option),
         message: result.message,
         intent: result.intent,
         tripIntent: result.tripIntent,
@@ -114,11 +131,16 @@ aiRouter.post(
         outcome = "cancelled";
         return;
       }
+      if (error instanceof StaleChoiceError) {
+        outcome = "stale_choice";
+        finish(409, { error: "That choice has expired. Please use the latest options or type your answer." });
+        return;
+      }
       const timedOut = error instanceof AiServiceTimeoutError || error instanceof RequestDeadlineError;
       const invalid = error instanceof AiInvalidOutputError || error instanceof z.ZodError;
       outcome = timedOut ? "timeout" : invalid ? "invalid_output" : "unavailable";
       const previous = conversationStore.get(request.authenticatedSessionId!);
-      response.status(timedOut ? 504 : invalid ? 502 : 503).json({
+      finish(timedOut ? 504 : invalid ? 502 : 503, {
         error: timedOut ? "AI response timed out. Please try again."
           : invalid ? "AI returned an invalid response. Please try again."
           : "AI chat is temporarily unavailable. Please try again.",
@@ -133,7 +155,7 @@ aiRouter.post(
       const usage = budget.usage;
       logDevelopment("completed", budget.id, {
         model: budget.model || process.env.OPENAI_MODEL, promptVersion: PROMPT_VERSION,
-        latencyMs, firstUsefulMs: outcome === "cancelled" ? null : latencyMs,
+        latencyMs, firstProgressMs: budget.firstProgressMs, exceededTarget: latencyMs > SOFT_TARGET_MS, firstUsefulMs: outcome === "cancelled" ? null : latencyMs,
         models: budget.models, modelCalls: budget.models.length, tools: budget.tools,
         toolCalls: budget.tools.length - hits, cacheHits: hits, cacheMisses: budget.tools.length - hits,
         constraintMs: budget.constraintMs, tokenUsage: usage, replans: budget.replans,

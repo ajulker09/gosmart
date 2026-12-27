@@ -4,6 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 import { AiChatPanel } from "../components/dashboard/AiChatPanel";
 
 describe("AI chat", () => {
+  it("displays structured choices, sends the ID once and disables old buttons", async () => {
+    const reply = { message: "Which library?", intent: "plan_trip", clarificationQuestion: "Which library?",
+      proposal: null, locationRequest: null, tripIntent: {} };
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+      ...reply, options: [{ id: "choice-1", label: "Central", description: "Main Street", kind: "place" }],
+    })).mockResolvedValueOnce(Response.json({ ...reply, message: "Selected Central" }));
+    vi.stubGlobal("fetch", fetcher);
+    const user = userEvent.setup();
+    render(<AiChatPanel />);
+    await user.type(screen.getByRole("textbox"), "Find a library");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    const choice = await screen.findByRole("button", { name: /Central.*Main Street/ });
+    await user.dblClick(choice);
+    expect(await screen.findByText("Selected Central")).toBeVisible();
+    expect(choice).toBeDisabled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body).optionId).toBe("choice-1");
+  });
   it("posts a message and displays the genuine response payload", async () => {
     let resolveRequest: ((response: Response) => void) | undefined;
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(

@@ -45,6 +45,7 @@ export interface ConstraintEngineInput {
   knownCosts?: KnownCost[];
   timezone?: string | null;
   clock?: Clock;
+  verifiedOrder?: string[];
   optionalStopNames?: string[];
   alternativesEvaluated?: number;
 }
@@ -514,6 +515,7 @@ function evaluateOne(
     const actual = input.waypoints.map((waypoint) => waypoint.name ?? waypoint.label);
     const ordered = input.waypoints.length === input.intent.waypoints.length &&
       input.intent.waypoints.every((waypoint, index) => {
+        if (input.verifiedOrder) return input.verifiedOrder[index] === input.waypoints[index]?.id;
         const resolved = input.waypoints[index];
         return Boolean(resolved) && (
           namesMatch(waypoint.location.text, resolved!.name ?? resolved!.label) ||

@@ -13,6 +13,16 @@ function trip() {
 }
 
 describe("execution plan validation", () => {
+  it("binds a uniquely named stop to its actual index and rejects premature routing", () => {
+    const intent = trip();
+    intent.waypoints = [{ location: hard("Museum"), stopDurationMinutes: null }];
+    const plan = conventionalPlan(intent, extractedIntent());
+    plan.steps[2]!.arguments.waypointIndex = 1;
+    const validated = validateExecutionPlan(plan, intent);
+    expect(validated.ok && validated.value.orderedSteps[2]?.arguments.waypointIndex).toBe(0);
+    plan.steps[2]!.dependsOn = ["route-final"];
+    expect(validateExecutionPlan(plan, intent).ok).toBe(false);
+  });
   it("accepts a dependency-ordered allowlisted plan", () => {
     const intent = trip();
     const result = validateExecutionPlan(conventionalPlan(intent, extractedIntent()), intent);

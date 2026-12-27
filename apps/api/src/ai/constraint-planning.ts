@@ -109,6 +109,7 @@ export async function evaluateTripProposal(options: {
   evaluation: ConstraintEngineResult;
   assumptions: string[];
   alternativesEvaluated: number;
+  alternatives: RouteAlternative[];
   stopDurations: StopDurationFact[];
   baselineRoute: ComputedRoute | null;
 }> {
@@ -152,6 +153,7 @@ export async function evaluateTripProposal(options: {
       stopDurations,
       timezone,
       clock: getClock(),
+      verifiedOrder: options.waypoints.map(w => w.id),
       alternativesEvaluated: Math.max(alternatives.length, 1),
     });
 
@@ -177,7 +179,8 @@ export async function evaluateTripProposal(options: {
   pushAlternative("primary", selectedWaypoints, selectedRoute, durations);
 
   for (const [index, candidate] of options.candidateRoutes.slice(0, MAX_ALTERNATIVES).entries()) {
-    const waypoints = [...options.waypoints.filter((waypoint) => waypoint.id !== candidate.location.id), candidate.location];
+    if (options.waypoints.length !== 1 || candidate.location.id === options.waypoints[0]!.id) continue;
+    const waypoints = [candidate.location];
     const stopDurations = durations.map((duration, durationIndex) =>
       durationIndex === durations.length - 1
         ? { ...duration, name: candidate.location.name ?? candidate.location.label }
@@ -216,6 +219,7 @@ export async function evaluateTripProposal(options: {
     stopDurations: selectedDurations,
     timezone,
     clock: getClock(),
+    verifiedOrder: options.waypoints.map(w => w.id),
     alternativesEvaluated: alternatives.length,
   });
   evaluation.rankingExplanation = rankingExplanation(selected, ranked);
@@ -232,6 +236,8 @@ export async function evaluateTripProposal(options: {
     route: selectedRoute,
     evaluation,
     assumptions: evaluation.assumptions,
+    alternatives: contradictions.length ? [] : ranked.filter(item =>
+      item.route !== selectedRoute && item.evaluation.feasibility === "feasible"),
     alternativesEvaluated: ranked.length,
     stopDurations: selectedDurations,
     baselineRoute: baseline,

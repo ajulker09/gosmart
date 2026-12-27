@@ -74,6 +74,30 @@ afterEach(() => {
 });
 
 describe("intelligent clarification policy", () => {
+  it("resumes a stored choice by ID and rejects replay and cross-session use", async () => {
+    const extraction = extractedIntent({
+      originUsesCurrentLocation: true,
+      destinationChange: { operation: "set", location: hard("mall") },
+      placeSearch: { query: "mall", mode: "nearby", role: "destination" },
+      clarificationNeeded: true,
+    });
+    const execute = vi.spyOn(toolRegistry, "execute").mockImplementation(async name =>
+      name === "search_nearby_places"
+        ? { success: true, data: { candidates: [mallA, mallB] } }
+        : { success: true, data: shortRoute });
+    const { service } = scripted([modelResult(extraction)]);
+    const asked = await service.chat("one", "user", "Find a mall", gps);
+    const choices = asked.updatedState.choices!;
+    expect(asked.message).not.toMatch(/\d+\./);
+    expect(choices.map(item => item.option.kind)).toEqual(["place", "place", "delegate", "closest"]);
+    const optionId = choices.find(c => c.candidateId === mallB.id)!.option.id;
+    await expect(service.chat("other", "user", "choice", gps, { optionId })).rejects.toThrow();
+    const answer = await service.chat("one", "user", "choice", gps, { optionId });
+    expect(answer.proposal?.destination.id).toBe(mallB.id);
+    expect(answer.usage.totalTokens).toBe(0);
+    expect(execute.mock.calls.map(call => call[0])).toEqual(["search_nearby_places", "compute_route"]);
+    await expect(service.chat("one", "user", "choice", gps, { optionId })).rejects.toThrow();
+  });
   it("asks which generic destination to use and stores verified mall candidates", async () => {
     vi.spyOn(toolRegistry, "execute").mockImplementation(async (name, raw) => {
       const query = String((raw as { query?: string }).query ?? "");

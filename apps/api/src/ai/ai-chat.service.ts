@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import type { StoredChoice, ConversationState } from "./conversation.store.js";
+import { pickDelegatedCandidate, resolvedFromCandidate } from "./location-resolution.js";
 import { RequestBudget } from "./budget.js";
 import { structuredTripIntentSchema } from "./ai.schemas.js";
 import {
@@ -20,10 +23,14 @@ import { agentOrchestrator, type OrchestrationResult } from "./agent-orchestrato
 import {
   isCurrentLocationQuery,
   matchStoredCandidate,
+  normalizeText,
 } from "./location-resolution.js";
 import type { LocationResult, TripProposal } from "@gosmart/shared";
 
+export class StaleChoiceError extends Error {}
+
 export interface ChatRequestOptions {
+  optionId?: string | undefined;
   budget?: RequestBudget;
   continuePlanning?: boolean;
   locationStatus?: CurrentLocationStatus | null;
@@ -122,6 +129,44 @@ function stabilizeClarificationExtraction(
   return next;
 }
 
+function choicesFor(state: ConversationState, alternatives: TripProposal[]): StoredChoice[] {
+  const choices: StoredChoice[] = [];
+  const pending = state.pendingClarification;
+  const location = state.locations.find(item => item.field === pending?.field);
+  if (pending?.kind === "location_choice" && location?.status === "ambiguous") {
+    const candidates = location.candidates.slice(0, 5);
+    for (const candidate of candidates) {
+      const { name, label } = candidate.location;
+      choices.push({
+        option: { id: randomUUID(), kind: "place", label: name ?? label, description: name && name !== label ? label : "" },
+        candidateId: candidate.candidateId,
+      });
+    }
+    if (candidates.length > 1) {
+      choices.push({ option: { id: randomUUID(), kind: "delegate", label: "Choose for me", description: "Use the highest-ranked match" } });
+      if (candidates.every(c => c.distanceMeters !== null)) {
+        choices.push({ option: { id: randomUUID(), kind: "closest", label: "Choose the closest", description: "By straight-line distance" } });
+      }
+    }
+  }
+  for (const route of alternatives) {
+    choices.push({ route, option: {
+      id: randomUUID(), kind: "route", label: route.waypoints.map(w => w.name ?? w.label).join(" → "),
+      description: `${(route.totalDistanceMeters / 1000).toFixed(1)} km · ${Math.ceil(route.estimatedDrivingDurationSeconds / 60)} min driving · ${route.waypoints.map(w => w.label).join(" → ")}`,
+    } });
+  }
+  for (const conflict of state.proposal?.conflicts ?? []) {
+    const constraint = state.tripIntent.constraints.find(c => c.id === conflict.constraintId);
+    if (!constraint || !["arrival_deadline", "maximum_duration", "maximum_budget", "maximum_detour_distance",
+      "maximum_detour_duration", "maximum_total_detour_duration", "departure_time"].includes(constraint.type)) continue;
+    choices.push({ constraintId: constraint.id, option: {
+      id: randomUUID(), kind: "conflict", label: `Remove requirement: ${constraint.wording}`,
+      description: "Recheck the trip with your other requirements kept",
+    } });
+  }
+  return choices;
+}
+
 export class AiChatService {
   private readonly queues = new Map<string, Promise<void>>();
 
@@ -143,12 +188,13 @@ export class AiChatService {
     const result = previous
       .catch(() => undefined)
       .then(() => this.processMessage(sessionId, userId, message, currentLocation, { ...options, budget }));
-    const settled = result.then(() => undefined, () => undefined);
+    const bounded = budget.wait(result);
+    const settled = bounded.then(() => undefined, () => undefined);
     this.queues.set(sessionId, settled);
     void settled.finally(() => {
       if (this.queues.get(sessionId) === settled) this.queues.delete(sessionId);
     });
-    return budget.wait(result).finally(() => { if (!options.budget) budget.close(); });
+    return bounded.finally(() => { if (!options.budget) budget.close(); });
   }
 
   private async processMessage(
@@ -161,17 +207,73 @@ export class AiChatService {
     const budget = options.budget!;
     budget.remaining();
     const previous = this.store.get(sessionId);
+    const exact = previous.choices?.filter(c => c.candidateId &&
+      [c.option.label, c.option.description].some(value => normalizeText(value) === normalizeText(message)));
+    const choice = options.optionId
+      ? previous.choices?.find(c => c.option.id === options.optionId)
+      : exact?.length === 1 && previous.pendingPlan ? exact[0] : undefined;
+    if (options.optionId && !choice) throw new StaleChoiceError();
+    if (choice) {
+      if (!previous.lastExtraction || (previous.proposal && Date.parse(previous.proposal.expiresAt) <= Date.now())) {
+        throw new StaleChoiceError();
+      }
+      message = choice.option.label;
+      previous.choices = [];
+      if (choice.route) {
+        if (!previous.proposal || Date.parse(choice.route.expiresAt) <= Date.now()) throw new StaleChoiceError();
+        previous.proposal = { ...choice.route, revision: previous.proposal.revision + 1 };
+        choice.route.waypoints.forEach((waypoint, index) => {
+          const stored = previous.locations.find(l => l.field === `waypoint:${index}`);
+          if (stored) {
+            stored.selected = waypoint;
+            stored.selectedCandidateId = waypoint.id;
+          }
+        });
+        previous.history.push({ role: "user", content: message }, { role: "assistant", content: "Review this alternative before confirming." });
+        budget.remaining();
+        this.store.set(sessionId, previous);
+        return {
+          message: "Review this alternative before confirming.", intent: "modify_trip",
+          previousTripIntent: previous.tripIntent, tripIntent: previous.tripIntent,
+          extraction: previous.lastExtraction!, clarificationQuestion: null,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+          proposal: previous.proposal, orchestration: null, locationRequest: null,
+          previousState: previous, updatedState: this.store.get(sessionId),
+        };
+      }
+      if (choice.constraintId) {
+        const constraint = previous.tripIntent.constraints.find(c => c.id === choice.constraintId);
+        if (!constraint) throw new StaleChoiceError();
+        previous.tripIntent.constraints = previous.tripIntent.constraints.filter(c => c.id !== constraint.id);
+        if (constraint.type === "arrival_deadline") previous.tripIntent.arrivalDeadline = null;
+        if (constraint.type === "maximum_duration") previous.tripIntent.maximumDuration = null;
+        if (constraint.type === "maximum_budget") previous.tripIntent.budget = null;
+        if (constraint.type.startsWith("maximum_detour")) previous.tripIntent.maximumDetour = null;
+        if (constraint.type === "departure_time") previous.tripIntent.departureTime = null;
+        previous.proposal = null;
+        previous.toolCache = [];
+      } else {
+        const stored = previous.locations.find(l => l.field === previous.pendingClarification?.field);
+        if (!stored || stored.status !== "ambiguous") throw new StaleChoiceError();
+        const selected = choice.candidateId
+          ? stored.candidates.find(c => c.candidateId === choice.candidateId)
+          : pickDelegatedCandidate(stored.candidates.slice(0, 5), choice.option.kind === "closest" ? "closest" : "delegate");
+        if (!selected) throw new StaleChoiceError();
+        Object.assign(stored, resolvedFromCandidate(stored.field, stored.query, selected, stored.candidates));
+        previous.pendingClarification = null;
+      }
+    }
     const continuing = previous.pendingResumeMessage === message && (options.continuePlanning || previous.pendingClarification?.kind !== "current_location");
     const pending = previous.pendingClarification;
     const candidates = previous.locations.find(l => l.field === pending?.field)?.candidates;
-    const choosing = pending?.kind === "location_choice" && candidates &&
+    const choosing = choice || pending?.kind === "location_choice" && candidates &&
       /^\d+$/.test(message) && candidates[Number(message) - 1];
     const modelResult: IntentExtractionResult = (continuing || choosing) && previous.lastExtraction
       ? {
           extraction: choosing ? {
             ...previous.lastExtraction, intent: "clarification", startsNewTrip: false,
             answersPendingClarification: true, clarificationNeeded: false,
-            candidateSelection: {
+            candidateSelection: choice ? null : {
               field: pending?.field === "destination" || pending?.field === "origin" ? pending.field : "waypoint",
               strategy: "choose", selectionText: null, candidateNumber: Number(message),
             },
@@ -233,6 +335,7 @@ export class AiChatService {
     if (related && (extraction.startsNewTrip || changed)) proposal = null;
     const workingState = {
       ...previous,
+      choices: [],
       tripIntent: update.tripIntent,
       locations,
       proposal: changed || extraction.startsNewTrip ? null : previous.proposal,
@@ -276,7 +379,7 @@ export class AiChatService {
         locations = orchestration.locations;
         responseMessage = orchestration.proposal
           ? orchestration.proposal.feasibility === "infeasible"
-            ? `${orchestration.explanation} ${(orchestration.proposal.conflicts ?? []).flatMap((conflict) => conflict.alternatives).slice(0, 2).join(" ")}`.trim()
+            ? orchestration.explanation
             : orchestration.proposal.requiresUnknownAcknowledgement
               ? `${orchestration.explanation} Some required constraints could not be verified. Acknowledge that before confirming, or change the trip.`
               : `${orchestration.explanation} Confirm or reject it when you're ready.`
@@ -357,7 +460,7 @@ export class AiChatService {
       pendingPlan: locationRequest || clarificationQuestion || !proposal ? orchestration?.llmPlan ?? modelResult.plan : null,
     };
     budget.remaining();
-    this.store.set(sessionId, updatedState);
+    this.store.set(sessionId, { ...updatedState, choices: choicesFor(updatedState, orchestration?.alternatives ?? []) });
 
     return {
       message: responseMessage,

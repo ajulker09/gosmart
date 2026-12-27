@@ -66,6 +66,10 @@ export class ProposalService {
       userId, canPersist: true,
     });
     if (!result.success) throw new Error("Proposal persistence failed");
+    const latest = conversationStore.get(sessionId);
+    if (latest.proposal?.proposalId === proposalId && latest.proposal.revision === revision) {
+      conversationStore.set(sessionId, { ...latest, choices: [] });
+    }
     return { ...result.data as { trip: import("@gosmart/shared").SavedTrip; created: boolean }, proposal };
   }
 
@@ -73,7 +77,7 @@ export class ProposalService {
     const state = conversationStore.get(sessionId);
     if (!state.proposal || state.proposal.proposalId !== proposalId) throw new ProposalNotFoundError();
     if (state.proposal.revision !== revision) throw new StaleProposalError();
-    conversationStore.set(sessionId, { ...state, proposal: null });
+    conversationStore.set(sessionId, { ...state, proposal: null, choices: [] });
   }
 }
 

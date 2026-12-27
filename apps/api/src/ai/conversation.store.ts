@@ -7,7 +7,7 @@ import type {
   PendingClarification,
   ResolvedLocation,
 } from "./location-resolution.js";
-import type { LocationResult, TripProposal } from "@gosmart/shared";
+import type { ClarificationOption, LocationResult, TripProposal } from "@gosmart/shared";
 import type { IntentExtraction } from "./ai.schemas.js";
 import type { ToolResult } from "./tool-registry.js";
 
@@ -31,7 +31,15 @@ export interface CachedToolResult {
   result: ToolResult<unknown>;
 }
 
+export interface StoredChoice {
+  option: ClarificationOption;
+  candidateId?: string;
+  route?: TripProposal;
+  constraintId?: string;
+}
+
 export interface ConversationState {
+  choices?: StoredChoice[];
   history: ConversationMessage[];
   tripIntent: StructuredTripIntent;
   proposal: TripProposal | null;
@@ -75,6 +83,7 @@ export function createEmptyConversationState(): ConversationState {
 
 function cloneState(state: ConversationState): ConversationState {
   return structuredClone({
+    choices: state.choices ?? [],
     history: state.history,
     tripIntent: state.tripIntent,
     proposal: state.proposal,

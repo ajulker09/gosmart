@@ -54,6 +54,7 @@ export interface ToolTrace {
 }
 
 export interface OrchestrationResult {
+  alternatives?: TripProposal[];
   proposal: TripProposal | null;
   clarificationQuestion: string | null;
   explanation: string;
@@ -149,6 +150,7 @@ export class AgentOrchestrator {
     let pendingClarification = request.state.pendingClarification;
 
     if (request.currentLocation) {
+      request.budget?.progress("locations");
       const gps = gpsLocation(request.currentLocation);
       currentLocation = currentLocation?.latitude === gps.latitude && currentLocation.longitude === gps.longitude
         ? currentLocation
@@ -246,6 +248,7 @@ export class AgentOrchestrator {
     let lastAssumptions: string[] = [];
     let lastConstraintEvaluation: Record<string, unknown> | null = null;
     let lastConstraintProposal: TripProposal | null = null;
+    let lastConstraintPlan: ExecutionPlan | null = null;
     let lastConstraintExplanation: string | null = null;
     const tripIntent = normalizeTripConstraints(
       request.tripIntent,
@@ -284,8 +287,9 @@ export class AgentOrchestrator {
         continue;
       }
 
+      previousPlan = validated.value.plan;
       const executed = await executeValidatedPlan({
-        checkpoint: verified => request.checkpoint?.(verified, runtime.cache, planned.plan),
+        checkpoint: verified => request.checkpoint?.(verified, runtime.cache, validated.value.plan),
         validated: validated.value,
         runtime,
         intent: tripIntent,
@@ -297,7 +301,7 @@ export class AgentOrchestrator {
       });
       request.budget?.remaining();
       locations = executed.locations;
-      request.checkpoint?.(locations, runtime.cache, planned.plan);
+      request.checkpoint?.(locations, runtime.cache, validated.value.plan);
       lastAssumptions = executed.assumptions;
 
       if (executed.clarification) {
@@ -316,7 +320,7 @@ export class AgentOrchestrator {
           currentLocationCapturedAt,
           lastClarificationKey: pendingClarification.key,
           assumptions: lastAssumptions,
-          llmPlan: planned.plan,
+          llmPlan: validated.value.plan,
           replanAttempts,
         });
       }
@@ -351,7 +355,7 @@ export class AgentOrchestrator {
             currentLocationCapturedAt,
             lastClarificationKey: pendingClarification.key,
             assumptions: lastAssumptions,
-            llmPlan: planned.plan,
+            llmPlan: validated.value.plan,
             replanAttempts,
           });
         }
@@ -372,7 +376,7 @@ export class AgentOrchestrator {
             currentLocationCapturedAt,
             lastClarificationKey: pendingClarification.key,
             assumptions: lastAssumptions,
-            llmPlan: planned.plan,
+            llmPlan: validated.value.plan,
             replanAttempts,
           });
         }
@@ -408,9 +412,20 @@ export class AgentOrchestrator {
           lastAssumptions,
           explanation,
         );
+        let alternatives: TripProposal[] = [];
+        if (!hasConstraintWork(tripIntent) && waypoints.length === 1) {
+          alternatives = executed.candidateRoutes
+            .filter(item => item.location.id !== waypoints[0]!.id && item.route.legs.length === 2)
+            .map(item => ({
+              ...buildProposal(request.state.proposal, origin, destination, [item.location],
+                item.route, tripIntent, [], "Review this alternative."),
+              proposalId: proposal.proposalId,
+            }));
+        }
         let diagnostics: Record<string, unknown> | null = null;
 
         if (hasConstraintWork(tripIntent)) {
+          request.budget?.progress("constraints");
           const started = performance.now();
           const evaluated = await evaluateTripProposal({
             runtime,
@@ -447,6 +462,17 @@ export class AgentOrchestrator {
             ...proposal,
             arrivalDeadlineAt: evaluated.evaluation.arrivalDeadlineAt,
           };
+          alternatives = evaluated.alternatives.slice(0, 3).map(item => {
+            const durations = item.waypoints.map((waypoint, index) => ({
+              ...(evaluated.stopDurations[evaluated.waypoints.findIndex(w => w.id === waypoint.id)] ??
+                evaluated.stopDurations[index]!),
+              name: displayName(waypoint),
+            }));
+            const alternate = buildProposal(request.state.proposal, origin, destination,
+              item.waypoints, item.route, proposalIntent, [], "Review this alternative.");
+            return applyEvaluationToProposal({ ...alternate, proposalId: proposal.proposalId },
+              item.evaluation, durations, true);
+          });
           diagnostics = {
             extractedConstraints: proposalIntent.constraints,
             evaluations: evaluated.evaluation.evaluations,
@@ -467,6 +493,7 @@ export class AgentOrchestrator {
               ?? "This route does not satisfy every required constraint.";
             proposal = { ...proposal, explanation };
             lastConstraintProposal = proposal;
+            lastConstraintPlan = validated.value.plan;
             lastConstraintExplanation = explanation;
             if (replanAttempts < MAX_REPLAN_ATTEMPTS && (!request.budget || request.budget.remaining() > 2_000)) {
               failures = evaluated.evaluation.conflicts.map((conflict) => ({
@@ -501,8 +528,9 @@ export class AgentOrchestrator {
           currentLocationCapturedAt,
           lastClarificationKey: null,
           assumptions: lastAssumptions,
-          llmPlan: planned.plan,
+          llmPlan: validated.value.plan,
           replanAttempts,
+          alternatives,
           constraintDiagnostics: diagnostics,
         });
       }
@@ -534,7 +562,7 @@ export class AgentOrchestrator {
         currentLocationCapturedAt,
         lastClarificationKey: null,
         assumptions: lastAssumptions,
-        llmPlan: previousPlan,
+        llmPlan: lastConstraintPlan,
         replanAttempts,
         constraintDiagnostics: lastConstraintEvaluation,
         planFailures: failures,

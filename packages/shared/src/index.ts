@@ -182,7 +182,17 @@ export interface AiLocationRequest {
   purpose: "origin";
 }
 
+export type PlanningPhase = "understanding" | "locations" | "routes" | "constraints" | "replanning";
+
+export interface ClarificationOption {
+  id: string;
+  kind: "place" | "closest" | "delegate" | "route" | "conflict";
+  label: string;
+  description: string;
+}
+
 export interface AiChatResponse {
+  options?: ClarificationOption[];
   destinationQuery?: string;
   message: string;
   intent: string;

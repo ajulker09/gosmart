@@ -281,7 +281,7 @@ export async function executeTool(
   args: unknown,
 ): Promise<ToolResult<unknown>> {
   runtime.budget?.remaining(250);
-  if (Date.now() > runtime.deadline) throw new PlanningTimeoutError();
+  if (!runtime.budget && Date.now() > runtime.deadline) throw new PlanningTimeoutError();
   const key = signature(name, args);
   const cached = runtime.cache.find((entry) => entry.signature === key && entry.result.success);
   if (cached) {
@@ -298,6 +298,7 @@ export async function executeTool(
   }
   if (runtime.newCalls >= MAX_TOOL_CALLS) throw new PlanningLimitError();
   if ((runtime.failedCalls.get(key) ?? 0) >= 2) throw new PlanningLimitError();
+  runtime.budget?.progress(name === "compute_route" ? "routes" : name === "estimate_stop_duration" ? "constraints" : "locations");
   runtime.plan.push({ tool: name, arguments: args });
   const started = performance.now();
   const context: ToolContext = { userId: runtime.userId, canPersist: false, signal: runtime.budget?.signal };

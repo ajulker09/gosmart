@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const chatMessageSchema = z.object({
+  optionId: z.string().uuid().optional(),
   message: z.string().trim().min(1).max(2_000),
   currentLocation: z.object({
     id: z.string().min(1).max(500), label: z.string().min(1).max(500),
@@ -17,7 +18,7 @@ const aiEnvironmentSchema = z.object({
   OPENAI_API_KEY: z.string().trim().min(1),
   OPENAI_MODEL: z.string().trim().min(1),
   OPENAI_REASONING_EFFORT: z.enum(["none", "low", "medium", "high"]).optional(),
-  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(9_800),
+  OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(60_000),
 });
 
 export class AiConfigurationError extends Error {

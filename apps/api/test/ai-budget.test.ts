@@ -12,6 +12,23 @@ import { conventionalPlan, deferred, extractedIntent, modelResult } from "./ai.f
 const hard = (text: string) => ({ text, strength: "hard" as const });
 
 describe("shared chat budget", () => {
+  it("treats ten seconds as a target and emits distinct execution phases", () => {
+    const budget = new RequestBudget();
+    const progress = vi.fn();
+    budget.onProgress = progress;
+    const clock = vi.spyOn(performance, "now").mockReturnValue(budget.started + 11_000);
+    try {
+      expect(budget.remaining()).toBe(49_000);
+      budget.progress("locations");
+      budget.progress("locations");
+      budget.progress("routes");
+      expect(progress.mock.calls).toEqual([["locations"], ["routes"]]);
+      expect(budget.firstProgressMs).toBe(11_000);
+    } finally {
+      clock.mockRestore();
+      budget.close();
+    }
+  });
   it("does not retry a retryable HTTP status inside the SDK", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-only");
     vi.stubEnv("OPENAI_MODEL", "gpt-5.4-mini");
