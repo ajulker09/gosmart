@@ -85,14 +85,14 @@ export function parseTimestamp(
   if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed) && Number.isFinite(Date.parse(trimmed))) {
     return { iso: new Date(trimmed).toISOString(), assumedDate: false, nextDay: false };
   }
-  if (/\b(now|leaving now|leave now)\b/i.test(trimmed)) {
-    return { iso: now.toISOString(), assumedDate: false, nextDay: false };
-  }
-  const relative = trimmed.toLocaleLowerCase().match(/\bin\s+(\d+)\s*(minute|minutes|hour|hours)\b/);
+  const relative = trimmed.toLocaleLowerCase().match(/\b(?:in|within)\s+(\d+)\s*(minutes?|mins?|hours?|hrs?)\b/);
   if (relative) {
     const amount = Number(relative[1]);
-    const seconds = relative[2]!.startsWith("hour") ? amount * 3_600 : amount * 60;
+    const seconds = relative[2]!.startsWith("h") ? amount * 3_600 : amount * 60;
     return { iso: new Date(now.getTime() + seconds * 1_000).toISOString(), assumedDate: false, nextDay: false };
+  }
+  if (/\b(now|leaving now|leave now)\b/i.test(trimmed)) {
+    return { iso: now.toISOString(), assumedDate: false, nextDay: false };
   }
   const clock = parseClock(trimmed);
   if (!clock) return null;

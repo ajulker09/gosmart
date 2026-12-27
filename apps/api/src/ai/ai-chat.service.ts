@@ -12,6 +12,7 @@ import { RequestBudget } from "./budget.js";
 import { applyUpdate, chooseOption, draftSummary, invalidateEvidence, proposalChoices, setQuestion } from "./draft.js";
 import { canPropose, executeTool, revalidateEvidence } from "./agent-tools.js";
 import type { FunctionCall, Model, ToolReply, Turn } from "./agent-contracts.js";
+import { normalizeText } from "./location-resolution.js";
 
 export { StaleChoiceError } from "./draft.js";
 
@@ -61,7 +62,8 @@ function updateGPS(turn: Turn, location: LocationResult | null, options: ChatReq
     state.gps = { location: { ...location, resultType: "gps" }, capturedAt };
     state.gpsStatus = "resolved";
   }
-  if (state.gps && Date.now() - Date.parse(state.gps.capturedAt) > 300_000) {
+  const age = state.gps ? Date.now() - Date.parse(state.gps.capturedAt) : 0;
+  if (state.gps && !(age >= 0 && age <= 300_000)) {
     state.gps = null;
     state.gpsStatus = "stale";
   }
@@ -110,18 +112,82 @@ function unresolved(turn: Turn) {
   return [draft.origin, draft.destination, ...draft.stops].find(p => p && !p.selected && p.candidates.length);
 }
 
-function finish(turn: Turn, text: string): AiChatResponse {
-  if (turn.locationRequest) {
-    return reply(turn, text || "Requesting your location from the browser.");
+function navigationRequest(message: string) {
+  const request = normalizeText(message).replace(/^(?:please )?(?:(?:can|could|would) you )?/, "");
+  return /^(?:start|begin|resume|continue) (?:my |the )?(?:turn by turn )?(?:navigation|guidance)\b/.test(request)
+    || /^(?:navigate|drive|take me|guide me|give me directions|get directions|directions|route|plan (?:a |my )?route)\b/.test(request);
+}
+
+function requestLocation(turn: Turn, callId: string) {
+  const { state } = turn;
+  if (state.gpsStatus === "requested") {
+    state.pending = { field: "origin", question: GPS_CONSENT_QUESTION, gpsCallId: callId };
+  } else {
+    setQuestion(turn, "origin", "What starting address should I use?");
   }
+  return reply(turn, state.pending!.question);
+}
+
+// A text response or an unnecessary question can interrupt an otherwise
+// complete plan. Finish only the missing steps using the same validated tools.
+async function finish(turn: Turn, text: string): Promise<AiChatResponse> {
+  const { state, intent } = turn;
+  const { origin, destination, stops } = state.draft;
+  if (intent === "general_conversation") return reply(turn, text || "How can I help?");
   const place = unresolved(turn);
-  if (place && turn.intent !== "general_conversation") {
-    const question = text || `Which ${place.query} would you prefer?`;
+  if (place) {
+    const question = `Which ${place.query} would you prefer?`;
     setQuestion(turn, place.id, question);
     return reply(turn, question);
   }
-  if (turn.intent !== "general_conversation" && canPropose(turn.state)) {
-    return reply(turn, text || "Here is your route for review.", true);
+  if (destination && (destination.selected || navigationRequest(turn.message) || origin?.selection === "gps")
+    && (!origin || origin.selection === "gps" && !origin.selected)) {
+    const id = randomUUID();
+    const result = await executeTool(turn, { id, name: "get_current_location", args: {} });
+    if (!result.ok) return requestLocation(turn, id);
+  }
+  if (destination && !destination.selected && state.draft.origin?.selected &&
+    (navigationRequest(turn.message) || intent === "clarification")) {
+    const name = destination.selection === "named" ? "geocode_place" : "search_nearby_places";
+    const result = await executeTool(turn, { id: randomUUID(), name, args: { field: destination.id } });
+    if (!result.ok || !destination.selected) {
+      const question = result.ok ? `Which ${destination.query} would you prefer?`
+        : `I couldn't find ${destination.query}. What address should I use?`;
+      setQuestion(turn, destination.id, question);
+      return reply(turn, question);
+    }
+  }
+  if (destination?.selected && state.draft.origin?.selected) {
+    for (const stop of stops) {
+      if (stop.selected) continue;
+      const name = stop.selection === "along_route" ? "search_along_route" : "search_nearby_places";
+      const result = await executeTool(turn, { id: randomUUID(), name, args: { field: stop.id } });
+      if (!result.ok || !stop.selected) {
+        const question = result.ok ? `Which ${stop.query} would you prefer?`
+          : `I couldn't find a suitable ${stop.query}. What other stop should I use?`;
+        setQuestion(turn, stop.id, question);
+        return reply(turn, question);
+      }
+    }
+  }
+  if (destination?.selected && state.draft.origin?.selected && stops.every(stop => stop.selected)) {
+    if (!state.route) {
+      const result = await executeTool(turn, { id: randomUUID(), name: "compute_route", args: {} });
+      if (!result.ok) return reply(turn, "I couldn't calculate this route. Please try again.");
+    }
+    if (!canPropose(state)) {
+      const name = stops.some(stop => stop.candidates.length > 1 && ["along_route", "delegate", "fastest"].includes(stop.selection))
+        ? "compare_alternatives" : "evaluate_constraints";
+      const result = await executeTool(turn, { id: randomUUID(), name, args: {} });
+      if (!result.ok) return reply(turn, "I couldn't verify this route. Please check the stops and try again.");
+    }
+    if (canPropose(state)) return reply(turn, "Here’s your route for review.", true);
+  }
+  if (navigationRequest(turn.message) || intent === "clarification") {
+    const missing = !destination ? "destination" : "origin";
+    const question = missing === "destination" ? "Where would you like to go?" : "What starting address should I use?";
+    setQuestion(turn, missing, question);
+    return reply(turn, question);
   }
   return reply(turn, text || "I couldn't finish this route. Try again or use Directions.");
 }
@@ -132,19 +198,23 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
     const call = { id: gpsCallId, name: "get_current_location", args: {} };
     const result = await executeTool(turn, call);
     previous.push({ call, result });
-    if (!result.ok && ["denied", "timeout", "unavailable"].includes(turn.state.gpsStatus)) {
-      setQuestion(turn, "origin", "What starting address should I use?");
-      return reply(turn, turn.state.pending!.question);
-    }
-    if (turn.locationRequest) return finish(turn, "");
+    if (!result.ok) return requestLocation(turn, call.id);
   }
   let actions = 0;
+  let rejectedEdit = false;
+  const originalDestination = turn.state.draft.destination;
+  const target = normalizeText(turn.message).match(/\bto (.+)$/)?.[1];
+  const needsUpdate = navigationRequest(turn.message) && !!target && !!originalDestination &&
+    ![originalDestination.query, originalDestination.selected?.name, originalDestination.selected?.label]
+      .some(value => value && normalizeText(value) === target);
+  const incompleteEdit = () => rejectedEdit || (needsUpdate && turn.state.draft.destination === originalDestination);
   const seen = new Set<string>();
   for (let round = 0; round < MAX_MODEL_CALLS; round++) {
     turn.budget.remaining();
     const step = await model(turn, previous);
     turn.budget.remaining();
-    if (!step.calls.length) return finish(turn, step.text);
+    if (!step.calls.length && !incompleteEdit()) return finish(turn, step.text);
+    if (!step.calls.length) break;
     actions += step.calls.length;
     if (actions > MAX_ACTIONS) break;
     previous = [];
@@ -159,6 +229,13 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
         const parsed = ask.safeParse(call.args);
         if (parsed.success) {
           const { field, question } = parsed.data;
+          const { origin, destination, stops } = turn.state.draft;
+          if (!incompleteEdit() && turn.intent !== "general_conversation" && destination &&
+            (destination.selected || navigationRequest(turn.message) && field === "origin") &&
+            (!origin || origin.selection === "gps" || origin.selected) &&
+            stops.every(stop => stop.selected || ["along_route", "nearest", "delegate", "fastest"].includes(stop.selection))) {
+            return finish(turn, "");
+          }
           setQuestion(turn, field ?? unresolved(turn)?.id ?? null, question);
           return reply(turn, question);
         }
@@ -167,7 +244,7 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
       }
       if (call.name === "present_trip") {
         const parsed = present.safeParse(call.args);
-        if (parsed.success && canPropose(turn.state)) {
+        if (parsed.success && !incompleteEdit() && canPropose(turn.state)) {
           return reply(turn, parsed.data.message || "Here is your route for review.", true);
         }
         previous.push({ call, result: { ok: false, error: "A verified, evaluated route is required." } });
@@ -175,7 +252,9 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
       }
       if (call.name === "update_trip") {
         const hadTrip = !!turn.state.draft.destination;
+        const before = turn.state.draft;
         const result = applyUpdate(turn, call.args);
+        rejectedEdit = !result.ok || rejectedEdit && before === turn.state.draft;
         if (result.ok) {
           seen.add(key);
           if (turn.intent === "general_conversation") turn.intent = hadTrip ? "modify_trip" : "plan_trip";
@@ -196,11 +275,14 @@ async function runActions(turn: Turn, model: Model, gpsCallId?: string): Promise
       turn.budget.remaining();
       results.forEach((result, index) => previous.push({ call: batch[index]!, result }));
       const gpsCall = batch.find(item => item.name === "get_current_location");
-      if (gpsCall && turn.state.gpsStatus === "requested") {
-        turn.state.pending = { field: "origin", question: GPS_CONSENT_QUESTION, gpsCallId: gpsCall.id };
-        return reply(turn, GPS_CONSENT_QUESTION);
+      if (gpsCall && !results[0]!.ok && (!turn.state.draft.origin || turn.state.draft.origin.selection === "gps")) {
+        return requestLocation(turn, gpsCall.id);
       }
     }
+  }
+  if (incompleteEdit()) {
+    setQuestion(turn, "destination", "Which destination should I use?");
+    return reply(turn, turn.state.pending!.question);
   }
   return finish(turn, "");
 }
@@ -241,17 +323,19 @@ export class AiChatService {
       updateGPS(turn, currentLocation, options);
       revalidateEvidence(state);
       const gpsCallId = options.continuePlanning && state.history.at(-2)?.content === message
+        && affirmative.test(message.trim())
         ? state.pending?.gpsCallId : undefined;
       const continuation = Boolean(gpsCallId);
       const awaitingGpsConsent = !continuation && Boolean(state.pending?.gpsCallId);
       const consentGranted = awaitingGpsConsent && affirmative.test(message.trim());
       const consentDeclined = awaitingGpsConsent && negative.test(message.trim());
-      const chosen = !continuation && chooseOption(turn, options.optionId);
+      const chosen = !continuation && !consentGranted && !consentDeclined && chooseOption(turn, options.optionId);
       if (continuation || chosen || consentGranted || consentDeclined) turn.intent = "clarification";
-      if (continuation) state.pending = null;
+      else if (navigationRequest(message)) turn.intent = state.draft.destination ? "modify_trip" : "plan_trip";
+      if (continuation || consentGranted && state.gpsStatus === "resolved") state.pending = null;
       state.status = "planning";
       let result: AiChatResponse;
-      if (consentGranted) {
+      if (consentGranted && state.gpsStatus !== "resolved") {
         turn.locationRequest = true;
         result = reply(turn, "Requesting your location from the browser.");
       } else if (consentDeclined) {

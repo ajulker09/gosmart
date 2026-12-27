@@ -6,7 +6,7 @@ import { constraintStrengthSchema, constraintTypeSchema, structuredConstraintSch
 import { getClock } from "./clock.js";
 import { constraintFromPreference, parseDurationSeconds } from "./constraint-parser.js";
 import { createEmptyConversationState } from "./conversation.store.js";
-import { displayName, normalizeText, pickDelegatedCandidate } from "./location-resolution.js";
+import { displayName, isCurrentLocationQuery, normalizeText, pickDelegatedCandidate } from "./location-resolution.js";
 import { formatZonedClock } from "./time-math.js";
 
 const fieldSchema = z.string().trim().min(1).max(80);
@@ -178,7 +178,9 @@ function editPlace(draft: TripDraft, edit: Edit, message: string, approvedField:
     return null;
   }
   if (!adding && action !== "set") return "Invalid edit.";
-  const query = edit.query ?? (edit.selection === "gps" ? "current location" : null);
+  const query = edit.query?.replace(/^(?:the )?(?:nearest|closest|nearby)\s+/i, "")
+    .replace(/\s+(?:on (?:the|my) way|along (?:the|my) route|near me|nearby)$/i, "")
+    ?? (edit.selection === "gps" ? "current location" : null);
   if (!query) return "Include a place query.";
   if (place && query !== place.query && !approved && (negated.test(message) || !mentions(message, query) && !revision.test(message))) {
     return "Ask before replacing this place.";
@@ -255,9 +257,20 @@ export function applyUpdate(turn: Turn, args: unknown): ToolReply {
   const draft = newTrip ? createEmptyConversationState().draft : structuredClone(existing);
   let addedStop: string | undefined;
   for (const edit of edits) {
+    if (edit.minutes === 0 && !/\b(?:0|zero)\s*(?:minutes?|mins?)\b/i.test(message)) delete edit.minutes;
+    if (edit.action === "set" && edit.field === "origin" && edit.query && isCurrentLocationQuery(edit.query)) {
+      edit.selection = "gps";
+    }
+    if (edit.action === "set" && edit.selection === "gps" && existing.origin?.selection === "named"
+      && !/\b(here|current location|my location|gps|where i am)\b/i.test(message)) {
+      return { ok: false, error: "Keep the specified origin unless the user requests GPS." };
+    }
     const entry = edit.action === "duration" && edit.field === "stop" && addedStop
       ? { ...edit, field: addedStop } : edit;
-    const error = editPlace(draft, entry, message, state.pending?.field ?? null);
+    const pending = state.pending;
+    const approvedField = pending && !pending.gpsCallId && !state.choices.length &&
+      (!entry.query || mentions(pending.question, entry.query)) ? pending.field : null;
+    const error = editPlace(draft, entry, message, approvedField);
     if (error) return { ok: false, error };
     if (edit.action === "add") {
       const index = edit.after ? draft.stops.findIndex(stop => stop.id === edit.after) + 1 : draft.stops.length - 1;

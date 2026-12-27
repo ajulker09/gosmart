@@ -1,5 +1,5 @@
 import type { LocationResult } from "@gosmart/shared";
-import { categoryForQuery } from "./place-categories.js";
+import { categoryForQuery, isGenericCategoryQuery } from "./place-categories.js";
 import type { PlaceProvider, SearchOptions } from "./places.types.js";
 
 const GEOAPIFY_BASE_URL = "https://api.geoapify.com/v1/geocode";
@@ -134,11 +134,16 @@ export class GeoapifyProvider implements PlaceProvider {
 
   async searchNearbyPlaces(query: string, options: SearchOptions & { radiusMeters?: number }) {
     const radiusMeters = options.radiusMeters ?? DEFAULT_NEARBY_RADIUS_METERS;
+    const { proximity } = options;
+    if (!proximity || !(Math.abs(proximity.latitude) <= 90 && Math.abs(proximity.longitude) <= 180)
+      || !Number.isInteger(radiusMeters) || radiusMeters < 1 || radiusMeters > 50_000) {
+      throw new PlaceProviderUnavailableError();
+    }
     const category = categoryForQuery(query);
-    if (category && options.proximity) {
+    if (category && isGenericCategoryQuery(query)) {
       try {
         const places = await this.placesSearch(category, options, radiusMeters);
-        if (places.length > 0) return localPlaceCandidates(places, options.proximity, radiusMeters, options.limit);
+        return localPlaceCandidates(places, proximity, radiusMeters, options.limit);
       } catch (error) {
         if (!(error instanceof PlaceProviderUnavailableError) && !(error instanceof PlaceProviderTimeoutError)) {
           throw error;
@@ -147,26 +152,23 @@ export class GeoapifyProvider implements PlaceProvider {
     }
 
     options.signal?.throwIfAborted();
-    const searched = options.proximity
-      ? await this.autocomplete(query, options)
-      : await this.forwardGeocode(query, options);
+    const bounded = { ...options, radiusMeters };
+    const searched = localPlaceCandidates(await this.autocomplete(query, bounded), proximity, radiusMeters, options.limit);
+    if (searched.length) return searched;
     options.signal?.throwIfAborted();
-    const candidates = searched.length > 0
-      ? searched
-      : options.proximity
-        ? await this.forwardGeocode(query, options)
-        : await this.autocomplete(query, options);
-    if (!options.proximity) return candidates.slice(0, options.limit);
-    return localPlaceCandidates(candidates, options.proximity, radiusMeters, options.limit);
+    return localPlaceCandidates(await this.forwardGeocode(query, bounded), proximity, radiusMeters, options.limit);
   }
 
-  private search(path: string, query: string, options: SearchOptions) {
+  private search(path: string, query: string, options: SearchOptions & { radiusMeters?: number }) {
     const parameters: Record<string, string> = {
       limit: String(options.limit),
       text: query,
     };
     if (options.proximity) {
       parameters.bias = `proximity:${options.proximity.longitude},${options.proximity.latitude}`;
+      if (options.radiusMeters) {
+        parameters.filter = `circle:${options.proximity.longitude},${options.proximity.latitude},${options.radiusMeters}`;
+      }
     }
     return this.request(path, parameters, options.signal);
   }
@@ -263,6 +265,7 @@ function localPlaceCandidates(
   return candidates
     .filter((candidate) => !ADMINISTRATIVE_RESULT_TYPES.has(candidate.resultType))
     .filter((candidate) => distanceMeters(proximity, candidate) <= radiusMeters)
+    .sort((a, b) => distanceMeters(proximity, a) - distanceMeters(proximity, b))
     .slice(0, limit);
 }
 

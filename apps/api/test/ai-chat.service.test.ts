@@ -12,7 +12,7 @@ describe("AI conversation service", () => {
       async ({ state }) => {
         expect(state.history).toEqual([
           { role: "user", content: "Take me to Signal Hill" },
-          { role: "assistant", content: "Where should I start?" },
+          { role: "assistant", content: "Can I use your current location?" },
         ]);
         expect(state.draft.destination?.query).toBe("Signal Hill");
         return update({ edits: [

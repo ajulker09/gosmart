@@ -41,9 +41,28 @@ Draft edits preserve stable stop IDs and unrelated requirements while immediatel
 
 Focused regressions cover fresh and consented GPS, named business fallback in St. John's, distant-branch exclusion, a pharmacy search in Sydney, affirmative waypoint replacement, stale proposal cleanup and rejection of a 6,418 km local-stop detour. The complete automated results are recorded below.
 
+## Navigation reliability and live verification
+
+The native function loop now checks the draft before accepting a terminal reply. It can finish missing GPS, search, routing and evaluation steps through the existing tools. A rejected edit blocks presentation. Local searches require a verified anchor and apply the active radius to cached and fresh results. Named business fallbacks use a circle filter, and category searches use Places. Along-route searches use the verified endpoints and resolved stops so two unresolved stops can be planned in sequence. Candidate routes are compared with the journey before the stop is added.
+
+The live trace exposed three additional issues. The model supplied zero-minute visits, the deadline parser missed “within 45 minutes,” and the model included proximity instructions in search names. The draft now omits unsupported zero durations, the parser recognizes relative deadlines and the search uses the place name. Missing timezone metadata can be recovered from the verified origin.
+
+Chrome checks used synthetic accounts, emulated GPS, live OpenAI and Geoapify, and isolated PostgreSQL. These are observations from individual runs during development.
+
+| Request | Observed outcome |
+|---|---|
+| Mall, coffee, fuel, 45-minute deadline | The initial run repeated a selection question and displayed zero-minute visits and an unknown deadline. The corrected run showed 6.3 km via Jumping Bean Coffee and Irving, 39 minutes including estimated visits of 20 and 10 minutes, and a met deadline. |
+| Replace coffee with nearest Tim Hortons | The local branch on Harvey Road replaced the coffee stop without another confirmation. The fuel stop remained. The estimated 50-minute trip missed the deadline and confirmation was blocked. |
+| Replace the chain with an unmapped name | The browser asked for a better address and cleared the proposal. A regression test checks the unresolved stop ID and cleared route evidence. |
+| Start navigation with a verified destination | The earlier live trace reproduced the refusal with zero function calls. The corrected run retained the 4.2 km proposal. |
+| Clear destination with GPS | The browser asked for consent, acquired coordinates and displayed the mall route. The Rooms then produced a 1.5 km route using the same GPS. |
+| Nearest pharmacy in Sydney | The 1.1 km route to Chemist Warehouse initially displayed UTC. After the timezone lookup it displayed 10:25 AM in Australia/Sydney. |
+
+The live searches returned local results. The international and out-of-province suggestions, repeated replacement confirmations and stale preview after a failed search did not recur in these runs. Controlled tests exercise remote provider and cached results, unanchored lookups, rejected edits, and failed replacement cleanup.
+
 ## Verification and limits
 
-The current suite passes 162 backend and 79 frontend tests. Type checking and the production build pass. The persistence report covers the six conversation journeys.
+The current suite passes 168 backend and 79 frontend tests. Type checking and the production build pass. The persistence report covers the six conversation journeys.
 
 At the conversational AI stage:
 

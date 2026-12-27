@@ -34,6 +34,90 @@ const endpoints = { text: "", calls: [...geocode("origin").calls, ...geocode("de
 const finishRoute = () => [call("compute_route"), call("evaluate_constraints"), call("present_trip")];
 
 describe("conversational navigation", () => {
+  it("keeps a failed waypoint replacement unresolved and clears the old proposal", async () => {
+    vi.spyOn(geoapifyProvider, "forwardGeocode").mockImplementation(async query => [query === "Home" ? home : office]);
+    vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockImplementation(async query => query === "Corner Cafe" ? [cafe] : []);
+    vi.spyOn(routeService, "compute").mockImplementation(async ({ waypoints }) => ({
+      ...route, legs: Array.from({ length: waypoints.length + 1 }, () => route.legs[0]!),
+    }));
+    const store = new ConversationStore();
+    const service = new AiChatService(store, scriptedModel(
+      update({ edits: [
+        { action: "set", field: "origin", query: "Home" },
+        { action: "set", field: "destination", query: "Office" },
+        { action: "add", field: "stop", query: "Corner Cafe" },
+      ] }),
+      endpoints, async ({ state }) => geocode(state.draft.stops[0]!.id), ...finishRoute(),
+      async ({ state }) => update({ edits: [{ action: "set", field: state.draft.stops[0]!.id, query: "Missing Shop" }] }),
+      async ({ state }) => geocode(state.draft.stops[0]!.id),
+      { calls: [], text: "Here is your route." },
+    ));
+    const first = await service.chat("s", "u", "Home to Office via Corner Cafe", null);
+    expect(first.proposal?.waypoints[0]?.id).toBe(cafe.id);
+    const id = store.get("s").draft.stops[0]!.id;
+    const changed = await service.chat("s", "u", "Replace Corner Cafe with Missing Shop", null);
+    expect(changed.proposal).toBeNull();
+    expect(changed.clarificationQuestion).toContain("Missing Shop");
+    expect(store.get("s")).toMatchObject({
+      route: null, baseline: null, proposal: null, alternatives: [],
+      draft: { stops: [{ id, query: "Missing Shop", selected: null, candidates: [] }] },
+    });
+  });
+
+  it("finishes a verified trip after a text-only reply and reuses it on a navigation request", async () => {
+    const lookup = vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([
+      mall, place("Harbour Mall Annex", -63.58),
+    ]);
+    const compute = vi.spyOn(routeService, "compute").mockResolvedValue(route);
+    const refusal = { calls: [], text: "I can’t start turn-by-turn navigation from here." };
+    const service = new AiChatService(new ConversationStore(), scriptedModel(
+      update({ edits: [{ action: "set", field: "destination", query: "Harbour Mall" }] }),
+      geocode("destination"), refusal, refusal, refusal,
+    ));
+    const first = await service.chat("s", "u", "Navigate to Harbour Mall", gps);
+    expect(first.proposal).toMatchObject({ origin: gps, destination: mall, canConfirm: true });
+    const again = await service.chat("s", "u", "Start navigation to Harbour Mall", null);
+    expect(again.proposal).toEqual(first.proposal);
+    expect(again.message).not.toContain("can’t start");
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(compute).toHaveBeenCalledTimes(1);
+    const changed = await service.chat("s", "u", "Navigate to West End Mall", null);
+    expect(changed.proposal).toBeNull();
+  });
+
+  it("requests consent after destination verification and completes after the browser callback", async () => {
+    const lookup = vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([office]);
+    vi.spyOn(routeService, "compute").mockResolvedValue(route);
+    const service = new AiChatService(new ConversationStore(), scriptedModel(
+      update({ edits: [{ action: "set", field: "destination", query: "Office" }] }),
+      geocode("destination"),
+      call("ask_user", { field: "destination", question: "Are you sure?" }),
+      call("compute_route"),
+      { calls: [], text: "I can't start navigation here." },
+    ));
+    const first = await service.chat("s", "u", "Navigate to Office", null);
+    expect(first.clarificationQuestion).toBe("Can I use your current location?");
+    expect((await service.chat("s", "u", "Yes", null)).locationRequest).toEqual({ purpose: "origin" });
+    const resumed = await service.chat("s", "u", "Yes", gps, { continuePlanning: true, locationStatus: "resolved" });
+    expect(resumed.proposal).toMatchObject({ origin: gps, destination: office, canConfirm: true });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not present a previous proposal when the replacement edit failed", async () => {
+    vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([mall]);
+    vi.spyOn(routeService, "compute").mockResolvedValue(route);
+    const service = new AiChatService(new ConversationStore(), scriptedModel(
+      update({ edits: [{ action: "set", field: "destination", query: "Harbour Mall" }] }),
+      geocode("destination"), getGps(), ...finishRoute(),
+      update({ edits: [{ action: "set", field: "destination", query: "Office, Halifax" }] }),
+      call("ask_user", { field: "destination", question: "Which office?" }),
+    ));
+    await service.chat("s", "u", "Navigate to Harbour Mall", gps);
+    const result = await service.chat("s", "u", "Navigate to Office", null);
+    expect(result.proposal).toBeNull();
+    expect(result.clarificationQuestion).toBe("Which office?");
+  });
+
   it("resumes after GPS permission and a stored candidate choice without repeating the search", async () => {
     const nearby = vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockResolvedValue([mall, otherMall]);
     const geocodeOrigin = vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([]);

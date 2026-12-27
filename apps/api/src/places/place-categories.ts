@@ -22,7 +22,7 @@ export function categoryForQuery(query: string): string | null {
 const GENERIC_FILLER = new Set([
   "a", "an", "the", "nearest", "nearby", "closest", "some", "any", "me", "my",
   "near", "along", "way", "route", "stop", "find", "to", "for", "shop", "station",
-  "store",
+  "store", "on", "en", "next", "closest", "around",
 ]);
 
 export function isGenericCategoryQuery(query: string): boolean {

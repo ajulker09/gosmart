@@ -299,3 +299,15 @@ Device GPS readings are not stored as current location. Route evidence and propo
 Ground nearby results in a verified origin or route point. Expand searches through 5 km, 20 km and 50 km radii, enforce the selected radius after every provider fallback, and permit a farther result only when the user explicitly names its geography. Compare routes containing ordinary local stops with the provider-derived direct route and invalidate extreme detours. Do not apply the local-trip guard to an explicitly located stop or an already long-distance base journey.
 
 **Rationale:** Provider proximity is a ranking hint rather than a boundary, so biased global results can still select a namesake thousands of kilometres away. Explicit distance filters and route comparisons separate mathematical constraint feasibility from practical geographic suitability. Conversation-scoped GPS avoids repeated prompts while preserving freshness and browser-controlled permission.
+
+## 036 — Completing navigation requests
+
+**Decision:** Treat navigation requests as route planning. If the model returns text or asks a redundant question after verifying the destination, the server can resolve the GPS origin, calculate the route and evaluate constraints through the existing tools. Reuse a valid proposal when possible. A rejected edit or an unresolved replacement blocks presentation. Active guidance starts separately in the dashboard.
+
+**Rationale:** A live request to start navigation returned text with zero calls and cleared a valid preview. Checking the draft before ending the turn protects the route while preserving the model's role in interpreting requests and resolving ambiguity.
+
+## 037 — Local search and multi-stop planning
+
+**Decision:** Check each nearby result against the requested circle before ranking, including cached results. Build an along-route search from verified endpoints and resolved stops. Compare the candidate with that journey before selecting it. Recheck the complete trip and alternatives against the direct route. Use provider timezone metadata from the origin when both endpoints lack a timezone.
+
+**Rationale:** A proximity bias can return distant places. Requiring every other stop to be resolved before searching creates a circular dependency. Using the verified portion of the journey lets the planner resolve each stop in order while retaining the final order and user constraints.

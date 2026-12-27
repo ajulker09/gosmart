@@ -9,7 +9,7 @@ import { geoapifyProvider } from "../src/places/geoapify.provider.js";
 import { routeService } from "../src/routes/routes.service.js";
 
 const place = (label: string, longitude: number): LocationResult => ({
-  id: label, label, longitude, latitude: 47, resultType: "amenity",
+  id: label, label, longitude, latitude: 47, resultType: "amenity", timezone: "America/Halifax",
 });
 
 function plan(): Turn {
@@ -40,6 +40,51 @@ function route(durationSeconds: number, hasStop: boolean) {
 describe("agent tools", () => {
   let turn: Turn;
   afterEach(() => turn?.budget.close());
+
+  it("blocks unanchored business lookups and filters cached results before expanding the radius", async () => {
+    turn = plan();
+    turn.message = "Add the nearest bakery";
+    applyUpdate(turn, { edits: [{ action: "add", field: "stop", query: "bakery", selection: "nearest" }] });
+    const stop = turn.state.draft.stops[0]!;
+    const global = vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([]);
+    const nearby = vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockResolvedValue([place("Local", -53.1)]);
+    expect(await call(turn, "geocode_place", { field: stop.id })).toMatchObject({ ok: false });
+    expect(global).not.toHaveBeenCalled();
+    expect(nearby).not.toHaveBeenCalled();
+    turn.state.draft.origin!.selected = place("Home", -53);
+    turn.state.cache.push({
+      key: JSON.stringify(["search_nearby_places", { query: "bakery", latitude: 47, longitude: -53, limit: 5, radiusMeters: 5000 }]),
+      result: { candidates: [place("Distant", 100)] }, at: Date.now(),
+    });
+    expect(await call(turn, "geocode_place", { field: stop.id })).toMatchObject({ ok: true, data: { selected: "Local" } });
+    expect(nearby).toHaveBeenCalledWith("bakery", expect.objectContaining({ radiusMeters: 20000 }));
+    expect(stop.candidates).toHaveLength(1);
+  });
+
+  it("resolves multiple along-route stops in order without routing through remote candidates", async () => {
+    turn = plan();
+    turn.state.draft.origin!.selected = place("Home", -53);
+    turn.state.draft.destination!.selected = place("Office", -52);
+    turn.message = "Add coffee and fuel on the way, arrive within 45 minutes";
+    applyUpdate(turn, {
+      edits: ["coffee", "fuel"].map(query => ({ action: "add", field: "stop", query, selection: "along_route", minutes: 0 })),
+      constraints: [{ action: "set", type: "arrival_deadline", wording: "arrive within 45 minutes" }],
+    });
+    const stops = turn.state.draft.stops;
+    vi.spyOn(geoapifyProvider, "searchNearbyPlaces").mockImplementation(async (query, options) =>
+      [place("Remote", 100), place(query, options.proximity!.longitude)]);
+    const compute = vi.spyOn(routeService, "compute").mockImplementation(async ({ waypoints }) => ({
+      ...route(600, false), legs: Array.from({ length: waypoints.length + 1 }, () => route(600, false).legs[0]!),
+    }));
+    for (const stop of stops) {
+      expect(await call(turn, "search_along_route", { field: stop.id })).toMatchObject({ ok: true });
+      expect(stop.minutes).toBeNull();
+    }
+    expect(compute.mock.calls.every(([input]) => input.waypoints.every(point => point.longitude < 0))).toBe(true);
+    await call(turn, "compute_route");
+    await call(turn, "evaluate_constraints");
+    expect(turn.state.proposal).toMatchObject({ feasibility: "feasible", estimatedStopDurationSeconds: 1800 });
+  });
 
   it("keeps ambiguous branches open and refuses to route through unresolved fields", async () => {
     turn = plan();
