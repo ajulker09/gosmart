@@ -10,7 +10,7 @@ const progressText: Record<PlanningPhase, string> = {
   locations: "Searching for locations…",
   routes: "Calculating routes…",
   constraints: "Checking constraints…",
-  replanning: "Revising the plan…",
+  replanning: "Checking the results…",
 };
 
 const optionIcons: Record<ClarificationOption["kind"], string> = {
@@ -180,7 +180,8 @@ export function AiChatPanel({ currentLocation = null, onProposalChange = () => u
     signal.throwIfAborted();
     const onProgress = (phase: PlanningPhase) => { if (!signal.aborted) setProgress(phase); };
     if (location.status !== "granted") {
-      return sendChatMessage(message, gpsLocationRef.current, {
+      gpsLocationRef.current = null;
+      return sendChatMessage(message, null, {
         signal, onProgress, continuePlanning: true,
         locationStatus: location.status,
       });

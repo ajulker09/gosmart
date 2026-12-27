@@ -1,61 +1,12 @@
-import type { ExecutionPlan } from "./execution-plan.js";
-import {
-  createEmptyTripIntent,
-  type StructuredTripIntent,
-} from "./ai.schemas.js";
-import type {
-  PendingClarification,
-  ResolvedLocation,
-} from "./location-resolution.js";
-import type { ClarificationOption, LocationResult, TripProposal } from "@gosmart/shared";
-import type { IntentExtraction } from "./ai.schemas.js";
-import type { ToolResult } from "./tool-registry.js";
+import type { ConversationState } from "./agent-contracts.js";
 
-export interface ConversationMessage {
-  role: "user" | "assistant";
-  content: string;
-}
+export type { ConversationState } from "./agent-contracts.js";
+export type ConversationMessage = ConversationState["history"][number];
+export type CurrentLocationStatus = ConversationState["gpsStatus"];
+export type StoredChoice = ConversationState["choices"][number];
 
-export type CurrentLocationStatus =
-  | "unknown"
-  | "requested"
-  | "resolved"
-  | "denied"
-  | "unavailable"
-  | "timeout"
-  | "stale";
-
-export interface CachedToolResult {
-  signature: string;
-  name: string;
-  result: ToolResult<unknown>;
-}
-
-export interface StoredChoice {
-  option: ClarificationOption;
-  candidateId?: string;
-  route?: TripProposal;
-  constraintId?: string;
-}
-
-export interface ConversationState {
-  choices?: StoredChoice[];
-  history: ConversationMessage[];
-  tripIntent: StructuredTripIntent;
-  proposal: TripProposal | null;
-  locations: ResolvedLocation[];
-  pendingClarification: PendingClarification | null;
-  currentLocation: LocationResult | null;
-  currentLocationStatus: CurrentLocationStatus;
-  currentLocationCapturedAt: string | null;
-  pendingResumeMessage: string | null;
-  toolCache: CachedToolResult[];
-  lastClarificationKey: string | null;
-  pendingPlan?: ExecutionPlan | null | undefined;
-  lastExtraction: IntentExtraction | null;
-}
-
-interface StoredConversation extends ConversationState {
+interface StoredConversation {
+  state: ConversationState;
   updatedAt: number;
 }
 
@@ -66,38 +17,21 @@ const SESSION_IDLE_TTL_MS = 30 * 60 * 1_000;
 
 export function createEmptyConversationState(): ConversationState {
   return {
+    draft: { origin: null, destination: null, stops: [], constraints: [], allowReorder: false },
     history: [],
-    tripIntent: createEmptyTripIntent(),
+    pending: null,
+    choices: [],
+    gps: null,
+    gpsStatus: "unknown",
+    route: null,
+    baseline: null,
+    candidateRoutes: [],
     proposal: null,
-    locations: [],
-    pendingClarification: null,
-    currentLocation: null,
-    currentLocationStatus: "unknown",
-    currentLocationCapturedAt: null,
-    pendingResumeMessage: null,
-    toolCache: [],
-    lastClarificationKey: null,
-    lastExtraction: null,
+    alternatives: [],
+    revision: 0,
+    status: "idle",
+    cache: [],
   };
-}
-
-function cloneState(state: ConversationState): ConversationState {
-  return structuredClone({
-    choices: state.choices ?? [],
-    history: state.history,
-    tripIntent: state.tripIntent,
-    proposal: state.proposal,
-    locations: state.locations,
-    pendingClarification: state.pendingClarification,
-    currentLocation: state.currentLocation,
-    currentLocationStatus: state.currentLocationStatus,
-    currentLocationCapturedAt: state.currentLocationCapturedAt,
-    pendingResumeMessage: state.pendingResumeMessage,
-    toolCache: state.toolCache,
-    lastClarificationKey: state.lastClarificationKey,
-    pendingPlan: state.pendingPlan,
-    lastExtraction: state.lastExtraction,
-  });
 }
 
 export class ConversationStore {
@@ -106,16 +40,18 @@ export class ConversationStore {
   get(sessionId: string): ConversationState {
     this.prune();
     const stored = this.sessions.get(sessionId);
-    return stored ? cloneState(stored) : createEmptyConversationState();
+    return stored ? structuredClone(stored.state) : createEmptyConversationState();
   }
 
   set(sessionId: string, state: ConversationState): void {
     this.prune();
     this.sessions.delete(sessionId);
     this.sessions.set(sessionId, {
-      ...cloneState(state),
-      history: state.history.slice(-MAX_HISTORY_MESSAGES),
-      toolCache: state.toolCache.slice(-MAX_TOOL_CACHE),
+      state: structuredClone({
+        ...state,
+        history: state.history.slice(-MAX_HISTORY_MESSAGES),
+        cache: state.cache.slice(-MAX_TOOL_CACHE),
+      }),
       updatedAt: Date.now(),
     });
     while (this.sessions.size > MAX_SESSIONS) {

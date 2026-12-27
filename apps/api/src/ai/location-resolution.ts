@@ -1,41 +1,12 @@
 import type { LocationResult } from "@gosmart/shared";
 import type { CandidateSelection } from "./ai.schemas.js";
 
-export type LocationField = "origin" | "destination" | `waypoint:${number}`;
-export type LocationResolutionStatus =
-  | "unresolved"
-  | "ambiguous"
-  | "resolved"
-  | "not_found";
-
 export interface StoredCandidate {
   candidateId: string;
   rank: number;
   location: LocationResult;
   score: number;
   distanceMeters: number | null;
-}
-
-export interface ResolvedLocation {
-  field: LocationField;
-  query: string;
-  status: LocationResolutionStatus;
-  candidates: StoredCandidate[];
-  selectedCandidateId: string | null;
-  selected: LocationResult | null;
-}
-
-export interface PendingClarification {
-  kind:
-    | "location_choice"
-    | "missing_origin"
-    | "missing_destination"
-    | "location_not_found"
-    | "current_location";
-  field: LocationField | null;
-  question: string;
-  askedCount: number;
-  key: string;
 }
 
 export interface Coordinate {
@@ -409,51 +380,6 @@ export function pickDelegatedCandidate(
   return candidates[0] ?? null;
 }
 
-export function clarificationForCandidates(
-  field: LocationField,
-  query: string,
-  candidates: StoredCandidate[],
-  options: { offerClosest?: boolean; unresolved?: boolean } = {},
-): string {
-  const label = field === "origin" ? "starting point" : field === "destination" ? "place" : "stop";
-  const place = query.trim().replace(/^(the|a|an)\s+/i, "") || label;
-  const closestOffer = options.offerClosest === false ? "" : " I can also choose the closest one.";
-  if (options.unresolved) {
-    return `I still need you to pick a ${place}, or tell me to choose one.${closestOffer}`;
-  }
-  if (candidates.length === 1) {
-    return `I found one possible ${place}. Is this the one you meant?`;
-  }
-  return `Which ${place} would you prefer?${closestOffer}`;
-}
-
 export function displayName(location: LocationResult): string {
   return location.name ?? location.label;
-}
-
-export function emptyResolvedLocation(field: LocationField, query: string): ResolvedLocation {
-  return {
-    field,
-    query,
-    status: "unresolved",
-    candidates: [],
-    selectedCandidateId: null,
-    selected: null,
-  };
-}
-
-export function resolvedFromCandidate(
-  field: LocationField,
-  query: string,
-  candidate: StoredCandidate,
-  candidates: StoredCandidate[],
-): ResolvedLocation {
-  return {
-    field,
-    query,
-    status: "resolved",
-    candidates,
-    selectedCandidateId: candidate.candidateId,
-    selected: candidate.location,
-  };
 }

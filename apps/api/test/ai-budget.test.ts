@@ -1,15 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { RequestBudget, RequestDeadlineError, RequestCancelledError } from "../src/ai/budget.js";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
-import { ConversationStore } from "../src/ai/conversation.store.js";
-import { AgentOrchestrator } from "../src/ai/agent-orchestrator.js";
-import { createEmptyTripIntent } from "../src/ai/ai.schemas.js";
-import { toolRegistry } from "../src/ai/tool-registry.js";
+import { ConversationStore, createEmptyConversationState } from "../src/ai/conversation.store.js";
+import type { ModelStep, Turn } from "../src/ai/agent-contracts.js";
 import { GeoapifyRoutingProvider } from "../src/routes/geoapify-routing.provider.js";
 import { aiService } from "../src/ai/ai.service.js";
-import { conventionalPlan, deferred, extractedIntent, modelResult } from "./ai.fixtures.js";
+import { deferred, reply, scriptedModel, update } from "./ai.fixtures.js";
 
-const hard = (text: string) => ({ text, strength: "hard" as const });
+function modelTurn(budget: RequestBudget): Turn {
+  return {
+    state: createEmptyConversationState(),
+    message: "Plan a trip",
+    userId: "user",
+    budget,
+    attempts: new Map(),
+    intent: "plan_trip",
+    locationRequest: false,
+  };
+}
 
 describe("shared chat budget", () => {
   it("treats ten seconds as a target and emits distinct execution phases", () => {
@@ -29,6 +37,7 @@ describe("shared chat budget", () => {
       budget.close();
     }
   });
+
   it("does not retry a retryable HTTP status inside the SDK", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-only");
     vi.stubEnv("OPENAI_MODEL", "gpt-5.4-mini");
@@ -36,9 +45,7 @@ describe("shared chat budget", () => {
     vi.stubGlobal("fetch", fetcher);
     const budget = new RequestBudget();
     try {
-      await expect(aiService.extractIntent({
-        message: "Plan a trip", history: [], currentTripIntent: createEmptyTripIntent(), budget,
-      })).rejects.toThrow();
+      await expect(aiService.next(modelTurn(budget), [])).rejects.toThrow();
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(budget.models).toHaveLength(1);
     } finally {
@@ -46,22 +53,83 @@ describe("shared chat budget", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("expires a blocked extraction and prevents a late result from replacing a later turn", async () => {
+
+  it("preserves provider call IDs and sends failed function results back for correction", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-only");
+    vi.stubEnv("OPENAI_MODEL", "gpt-5.4-mini");
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        object: "response", status: "completed",
+        output: [{ type: "function_call", name: "update_trip", call_id: "call_1", arguments: "{broken" }],
+      }))
+      .mockResolvedValueOnce(Response.json({
+        object: "response", status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Where to?" }] }],
+      }));
+    vi.stubGlobal("fetch", fetcher);
+    const budget = new RequestBudget();
+    try {
+      const turn = modelTurn(budget);
+      const { calls } = await aiService.next(turn, []);
+      expect(calls).toEqual([{ id: "call_1", name: "update_trip", args: null }]);
+      const result = { ok: false as const, error: "Invalid trip update" };
+      const second = await aiService.next(turn, [{ call: calls[0]!, result }]);
+      expect(second.text).toBe("Where to?");
+      const body = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body));
+      expect(body.input.slice(-2)).toEqual([
+        { type: "function_call", call_id: "call_1", name: "update_trip", arguments: "null" },
+        { type: "function_call_output", call_id: "call_1", output: JSON.stringify(result) },
+      ]);
+      expect(body.tools.map((tool: { name: string }) => tool.name)).not.toContain("save_trip");
+      expect(body.store).toBe(false);
+    } finally {
+      budget.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("expires a blocked model and ignores its result after a later turn", async () => {
     const store = new ConversationStore();
     const budget = new RequestBudget(35);
-    const delayed = deferred<ReturnType<typeof modelResult>>();
-    const extract = vi.fn().mockReturnValueOnce(delayed.promise).mockResolvedValue(modelResult(extractedIntent({
-      destinationChange: { operation: "set", location: hard("New trip") },
-    })));
-    const service = new AiChatService(store, extract);
+    const delayed = deferred<ModelStep>();
+    const model = scriptedModel(
+      () => delayed.promise,
+      update({ edits: [{ action: "set", field: "destination", query: "New trip" }] }),
+      reply("Updated"),
+    );
+    const service = new AiChatService(store, model);
     const started = performance.now();
     await expect(service.chat("s", "u", "old", null, { budget })).rejects.toBeInstanceOf(RequestDeadlineError);
     expect(budget.signal.aborted).toBe(true);
     expect(performance.now() - started).toBeLessThan(500);
-    delayed.resolve(modelResult(extractedIntent({ destinationChange: { operation: "set", location: hard("Old") } })));
     await service.chat("s", "u", "new", null);
-    expect(store.get("s").tripIntent.destination?.text).toBe("New trip");
+    delayed.resolve(update({ edits: [{ action: "set", field: "destination", query: "Old" }] }));
+    await delayed.promise;
+    expect(store.get("s").draft.destination?.query).toBe("New trip");
     expect(store.get("s").history).toHaveLength(2);
+    expect(model).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels a chat awaiting the model without committing partial edits", async () => {
+    const store = new ConversationStore();
+    const budget = new RequestBudget();
+    const started = deferred<void>();
+    const delayed = deferred<ModelStep>();
+    const model = scriptedModel(
+      update({ edits: [{ action: "set", field: "origin", query: "Home" }] }),
+      async () => {
+        started.resolve();
+        return delayed.promise;
+      },
+    );
+    const service = new AiChatService(store, model);
+    const pending = service.chat("s", "u", "Start at Home", null, { budget });
+    await started.promise;
+    budget.cancel();
+    await expect(pending).rejects.toBeInstanceOf(RequestCancelledError);
+    delayed.resolve(reply("Finished"));
+    expect(store.get("s")).toEqual(createEmptyConversationState());
+    budget.close();
   });
 
   it("rejects work below the minimum remaining time and cancels an outstanding provider fetch", async () => {
@@ -78,49 +146,5 @@ describe("shared chat budget", () => {
     await expect(pending).rejects.toThrow();
     expect(budget.signal.reason).toBeInstanceOf(RequestCancelledError);
     budget.close();
-  });
-
-  it("runs independent geocodes concurrently, waits for both, and reuses the route on retry", async () => {
-    const intent = createEmptyTripIntent();
-    intent.origin = hard("Home");
-    intent.destination = hard("Office");
-    const extraction = extractedIntent({
-      originChange: { operation: "set", location: intent.origin },
-      destinationChange: { operation: "set", location: intent.destination },
-    });
-    const plan = conventionalPlan(intent, extraction);
-    const gate = deferred<void>();
-    let calls = 0;
-    const execute = vi.spyOn(toolRegistry, "execute").mockImplementation(async (name, args) => {
-      if (name === "geocode_place") {
-        calls++;
-        if (calls === 2) gate.resolve();
-        await gate.promise;
-        const query = (args as { query: string }).query;
-        return { success: true, data: { candidates: [{
-          id: query, name: query, label: query, latitude: 45, longitude: -75, resultType: "building",
-        }] } };
-      }
-      expect(calls).toBe(2);
-      return { success: true, data: {
-        geometry: { type: "MultiLineString", coordinates: [[[-75, 45], [-75, 46]]] },
-        distanceMeters: 1200, durationSeconds: 120, legs: [],
-      } };
-    });
-    const store = new ConversationStore();
-    const agent = new AgentOrchestrator();
-    const service = new AiChatService(store, async () => ({ ...modelResult(extraction), plan }), r => agent.run(r));
-    const first = await service.chat("s", "u", "first", null);
-    expect(first.proposal).toBeTruthy();
-    const second = await service.chat("s", "u", "again", null);
-    expect(second.orchestration?.traces[0]?.reused).toBe(true);
-    expect(execute).toHaveBeenCalledTimes(3);
-    const changed = extractedIntent({
-      preferenceChanges: [{ category: "maximum_duration", operation: "set", value: "2 hours", strength: "hard", target: null }],
-    });
-    const revised = new AiChatService(store, async () => ({ ...modelResult(changed), plan }), r => agent.run(r));
-    const next = await revised.chat("s", "u", "Within two hours", null);
-    expect(next.orchestration?.traces[0]?.reused).toBe(false);
-    expect(next.proposal?.feasibility).toBe("feasible");
   });
 });

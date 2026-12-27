@@ -24,7 +24,7 @@ export interface TripDraft {
 export interface ConversationState {
   draft: TripDraft;
   history: { role: "user" | "assistant"; content: string }[];
-  pending: { field: string | null; question: string } | null;
+  pending: { field: string | null; question: string; gpsCallId?: string } | null;
   choices: { option: ClarificationOption; field?: string; candidateId?: string; alternative?: TripProposal; constraintId?: string }[];
   gps: { location: LocationResult; capturedAt: string } | null;
   gpsStatus: "unknown" | "requested" | "resolved" | "denied" | "unavailable" | "timeout" | "stale";
@@ -55,11 +55,6 @@ export interface FunctionCall {
 }
 
 export type ToolReply = { ok: true; data: unknown } | { ok: false; error: string; retryable?: boolean };
-export interface ToolSpec {
-  description: string;
-  parameters: Record<string, unknown>;
-}
-
 export interface ModelStep {
   calls: FunctionCall[];
   text: string;

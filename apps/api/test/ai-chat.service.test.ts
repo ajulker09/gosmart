@@ -1,132 +1,63 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
 import { ConversationStore } from "../src/ai/conversation.store.js";
-import {
-  AiInvalidOutputError,
-  requireIntentExtraction,
-  type IntentExtractionRequest,
-  type IntentExtractionResult,
-} from "../src/ai/ai.service.js";
-import { extractedIntent, modelResult } from "./ai.fixtures.js";
-import { createEmptyConversationState } from "../src/ai/conversation.store.js";
-
-const hardLocation = (text: string) => ({ text, strength: "hard" as const });
-
-function scriptedChatService(results: IntentExtractionResult[]) {
-  const store = new ConversationStore();
-  const requests: IntentExtractionRequest[] = [];
-  const service = new AiChatService(store, async (request) => {
-    requests.push(structuredClone({ ...request, budget: undefined }));
-    const result = results.shift();
-    if (!result) throw new Error("No scripted extraction result");
-    return result;
-  });
-  return { requests, service, store };
-}
+import { call, reply, scriptedModel, update } from "./ai.fixtures.js";
 
 describe("AI conversation service", () => {
-  it("passes bounded history and current trip state into incremental turns", async () => {
-    const { requests, service, store } = scriptedChatService([
-      modelResult(extractedIntent({
-        destinationChange: {
-          operation: "set",
-          location: hardLocation("Signal Hill"),
-        },
-      })),
-      modelResult(extractedIntent({
-        intent: "modify_trip",
-        originChange: {
-          operation: "set",
-          location: hardLocation("Memorial University"),
-        },
-        waypointChanges: [
-          {
-            operation: "add",
-            matchText: null,
-            position: null,
-            waypoint: { location: hardLocation("The Rooms"), stopDurationMinutes: 45 },
-          },
-          {
-            operation: "add",
-            matchText: null,
-            position: null,
-            waypoint: { location: hardLocation("Quidi Vidi"), stopDurationMinutes: null },
-          },
-        ],
-      })),
-    ]);
-
-    const first = await service.chat("session-a", "user-a", "Take me to Signal Hill", null);
-    expect(first.locationRequest).toEqual({ purpose: "origin" });
-    expect(first.message).toBe("I need your current location to start from where you are.");
-
-    const second = await service.chat(
-      "session-a", "user-a",
-      "Start at Memorial and stop at The Rooms for 45 minutes, then Quidi Vidi", null,
-    );
-    expect(requests[1]?.currentTripIntent.destination).toEqual(hardLocation("Signal Hill"));
-    expect(requests[1]?.history).toEqual([
-      { role: "user", content: "Take me to Signal Hill" },
-      { role: "assistant", content: "I need your current location to start from where you are." },
-    ]);
-    expect(second.tripIntent.waypoints.map(({ location }) => location.text)).toEqual([
-      "The Rooms",
-      "Quidi Vidi",
-    ]);
-    expect(store.get("session-a").history).toHaveLength(4);
-  });
-
-  it("isolates state between authentication sessions", async () => {
+  it("passes the previous turn's history and draft into a modification", async () => {
     const store = new ConversationStore();
-    const seen: IntentExtractionRequest[] = [];
-    const service = new AiChatService(store, async (request) => {
-      seen.push(structuredClone({ ...request, budget: undefined }));
-      return modelResult(extractedIntent({
-        destinationChange: {
-          operation: "set",
-          location: hardLocation(request.message),
-        },
-      }));
-    });
+    const model = scriptedModel(
+      update({ edits: [{ action: "set", field: "destination", query: "Signal Hill" }] }),
+      call("ask_user", { field: "origin", question: "Where should I start?" }),
+      async ({ state }) => {
+        expect(state.history).toEqual([
+          { role: "user", content: "Take me to Signal Hill" },
+          { role: "assistant", content: "Where should I start?" },
+        ]);
+        expect(state.draft.destination?.query).toBe("Signal Hill");
+        return update({ edits: [
+          { action: "set", field: "origin", query: "Memorial University" },
+          { action: "add", field: "stop", query: "The Rooms", minutes: 45 },
+          { action: "add", field: "stop", query: "Quidi Vidi" },
+        ] });
+      },
+      reply("Updated the stops"),
+    );
+    const service = new AiChatService(store, model);
+    await service.chat("session-a", "user-a", "Take me to Signal Hill", null);
+    await service.chat("session-a", "user-a", "From Memorial via The Rooms for 45 minutes, then Quidi Vidi", null);
 
-    await service.chat("session-a", "user-a", "Airport", null);
-    await service.chat("session-b", "user-b", "Downtown", null);
-
-    expect(seen[0]?.currentTripIntent.destination).toBeNull();
-    expect(seen[1]?.currentTripIntent.destination).toBeNull();
-    expect(store.get("session-a").tripIntent.destination?.text).toBe("Airport");
-    expect(store.get("session-b").tripIntent.destination?.text).toBe("Downtown");
+    const { draft, history } = store.get("session-a");
+    expect(draft.origin?.query).toBe("Memorial University");
+    expect(draft.destination?.query).toBe("Signal Hill");
+    expect(draft.stops).toMatchObject([{ query: "The Rooms", minutes: 45 }, { query: "Quidi Vidi" }]);
+    expect(history).toHaveLength(4);
   });
 
-  it("clears prior context only when the user explicitly starts a new trip", async () => {
-    const { service, store } = scriptedChatService([
-      modelResult(extractedIntent({
-        originChange: { operation: "set", location: hardLocation("Home") },
-        destinationChange: { operation: "set", location: hardLocation("Work") },
-      })),
-      modelResult(extractedIntent({
-        startsNewTrip: true,
-        destinationChange: { operation: "set", location: hardLocation("Airport") },
-      })),
-    ]);
+  it("preserves a draft through conversation and resets it on an explicit new trip", async () => {
+    const store = new ConversationStore();
+    const service = new AiChatService(store, scriptedModel(
+      update({ edits: [
+        { action: "set", field: "origin", query: "Home" },
+        { action: "set", field: "destination", query: "Work" },
+      ] }),
+      reply("Added the trip"),
+      reply("You're welcome"),
+      update({ newTrip: true, edits: [{ action: "set", field: "destination", query: "Airport" }] }),
+      reply("Started a new trip"),
+    ));
 
-    await service.chat("session-a", "user-a", "Plan from Home to Work", null);
-    await service.chat("session-a", "user-a", "Start a completely new trip to the Airport", null);
-
-    const state = store.get("session-a");
-    expect(state.tripIntent.origin).toBeNull();
-    expect(state.tripIntent.destination?.text).toBe("Airport");
-    expect(state.history).toHaveLength(2);
-    expect(state.history[0]?.content).toContain("completely new trip");
+    await service.chat("s", "u", "From Home to Work", null);
+    const first = store.get("s").draft;
+    await service.chat("s", "u", "Thanks", null);
+    expect(store.get("s").draft).toEqual(first);
+    await service.chat("s", "u", "Start a new trip to the airport", null);
+    expect(store.get("s").draft).toMatchObject({ origin: null, destination: { query: "Airport" } });
   });
 
   it("bounds retained history to the six most recent turns", async () => {
     const store = new ConversationStore();
-    const service = new AiChatService(
-      store,
-      async () => modelResult(extractedIntent({ intent: "general_conversation" })),
-    );
-
+    const service = new AiChatService(store, async () => reply("Hello"));
     for (let turn = 1; turn <= 8; turn += 1) {
       await service.chat("session-a", "user-a", `Message ${turn}`, null);
     }
@@ -137,21 +68,43 @@ describe("AI conversation service", () => {
     expect(history.at(-2)?.content).toBe("Message 8");
   });
 
-  it("does not mutate conversation state when the model request fails", async () => {
+  it("discards a partial edit when the model fails and permits a clean retry", async () => {
     const store = new ConversationStore();
-    const service = new AiChatService(store, async () => {
-      throw new Error("provider unavailable");
-    });
-
-    await expect(service.chat("session-a", "user-a", "Plan a trip", null)).rejects.toThrow(
-      "provider unavailable",
+    const model = scriptedModel(
+      update({ edits: [{ action: "set", field: "destination", query: "Airport" }] }),
+      async () => { throw new Error("provider unavailable"); },
+      reply("Hello"),
     );
-    expect(store.get("session-a")).toEqual(createEmptyConversationState());
+    const service = new AiChatService(store, model);
+    const initial = store.get("s");
+    await expect(service.chat("s", "u", "Plan a trip", null)).rejects.toThrow("provider unavailable");
+    expect(store.get("s")).toEqual(initial);
+    await service.chat("s", "u", "Hello", null);
+    expect(store.get("s").history).toHaveLength(2);
   });
 
-  it("rejects invalid model output at the schema boundary", () => {
-    expect(() => requireIntentExtraction({ intent: "plan_trip" })).toThrow(
-      AiInvalidOutputError,
+  it("rejects invented coordinates and premature proposals, then accepts a corrected edit", async () => {
+    const store = new ConversationStore();
+    const model = scriptedModel(
+      call("update_trip", { edits: [{ action: "set", field: "origin", query: "Home", latitude: 45 }] }),
+      call("present_trip"),
+      update({ edits: [{ action: "set", field: "destination", query: "Office" }] }),
+      call("ask_user", { field: "origin", question: "Where should I start?" }),
     );
+    const service = new AiChatService(store, model);
+    const response = await service.chat("s", "u", "Take me to Office", null);
+    const results = model.mock.calls.flatMap(([, previous]) => previous.map(item => item.result.ok));
+    expect(results).toEqual([false, false, true]);
+    expect(response.proposal).toBeNull();
+    expect(store.get("s").draft).toMatchObject({ origin: null, destination: { query: "Office" } });
+  });
+
+  it("bounds repeated unsuccessful tool calls", async () => {
+    const store = new ConversationStore();
+    const model = vi.fn(async () => call("compute_route"));
+    const service = new AiChatService(store, model);
+    const response = await service.chat("s", "u", "Plan a trip", null);
+    expect(response.proposal).toBeNull();
+    expect(model.mock.calls.length).toBeLessThanOrEqual(10);
   });
 });

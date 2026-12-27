@@ -1,5 +1,4 @@
 import type {
-  ConstraintChange,
   StructuredConstraint,
   StructuredTripIntent,
   TripPreference,
@@ -17,23 +16,6 @@ import {
 
 function constraintId(type: StructuredConstraint["type"], target: string | null, index = 0): string {
   return `${type}:${target ?? "trip"}:${index}`;
-}
-
-function fromChange(change: ConstraintChange, index: number): StructuredConstraint | null {
-  if (!change.wording && change.operation !== "clear" && change.operation !== "remove") return null;
-  return {
-    id: constraintId(change.type, change.target, index),
-    type: change.type,
-    strength: change.strength ?? "hard",
-    wording: change.wording ?? change.type,
-    target: change.target,
-    timestamp: change.timestamp,
-    durationSeconds: change.durationSeconds,
-    distanceMeters: change.distanceMeters,
-    amount: change.amount,
-    currency: change.currency,
-    rangeMeters: change.rangeMeters,
-  };
 }
 
 const SINGLETON_CONSTRAINT_TYPES = new Set<StructuredConstraint["type"]>([
@@ -82,47 +64,6 @@ function keepRelevantConstraints(
     }
     return true;
   });
-}
-
-export function applyConstraintChanges(
-  current: StructuredConstraint[],
-  changes: ConstraintChange[],
-): StructuredConstraint[] {
-  let next = [...current];
-  changes.forEach((change, index) => {
-    if (change.operation === "clear") {
-      next = next.filter((constraint) => constraint.type !== change.type);
-      return;
-    }
-    const incoming = fromChange(change, index);
-    if (!incoming) return;
-    if (change.operation === "remove") {
-      next = next.filter((constraint) => !sameConstraint(constraint, incoming));
-      return;
-    }
-    const existing = next.find((constraint) => sameConstraint(constraint, incoming));
-    if (change.operation === "relax") {
-      next = next.map((constraint) =>
-        sameConstraint(constraint, incoming)
-          ? { ...constraint, ...incoming, strength: "soft" }
-          : constraint,
-      );
-      if (!existing) next.push({ ...incoming, strength: "soft" });
-      return;
-    }
-    if (existing?.strength === "hard" && incoming.strength === "soft") {
-      incoming.strength = "hard";
-    }
-    if (change.operation === "set") {
-      next = [...next.filter((constraint) => !sameConstraint(constraint, incoming)), incoming];
-      return;
-    }
-    if (!existing) next.push(incoming);
-    else {
-      next = next.map((constraint) => (sameConstraint(constraint, incoming) ? incoming : constraint));
-    }
-  });
-  return next;
 }
 
 function preferenceConstraint(

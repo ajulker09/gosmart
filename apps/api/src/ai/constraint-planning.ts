@@ -1,289 +1,135 @@
+import { randomUUID } from "node:crypto";
 import type { ComputedRoute, LocationResult, TripProposal } from "@gosmart/shared";
-import type { StructuredTripIntent } from "./ai.schemas.js";
+import type { ConversationState, DraftPlace } from "./agent-contracts.js";
+import { createEmptyTripIntent, type StructuredTripIntent } from "./ai.schemas.js";
 import { getClock } from "./clock.js";
-import {
-  contradictoryConstraintIssues,
-  evaluateConstraints,
-  type ConstraintEngineResult,
-  type StopDurationFact,
-} from "./constraint-engine.js";
-import { normalizeTripConstraints } from "./constraint-normalize.js";
-import { executeTool, asRoute, type ToolRuntime } from "./trip-planner.js";
-import {
-  MAX_ALTERNATIVES,
-  rankAlternatives,
-  rankingExplanation,
-  waypointPermutations,
-  type RouteAlternative,
-} from "./route-optimizer.js";
+import { evaluateConstraints, type StopDurationFact } from "./constraint-engine.js";
+import { deriveConstraints, mergeConstraints } from "./constraint-normalize.js";
+import { displayName } from "./location-resolution.js";
+import { rankAlternatives, rankingExplanation, type RouteAlternative } from "./route-optimizer.js";
+import { isValidTimeZone } from "./time-math.js";
 
-const CATEGORY_MINUTES: Array<{ pattern: RegExp; minutes: number }> = [
-  { pattern: /gas|fuel|petrol/i, minutes: 10 },
-  { pattern: /coffee|cafe|café/i, minutes: 20 },
-  { pattern: /restaurant|diner/i, minutes: 60 },
-];
-
-export function hasConstraintWork(intent: StructuredTripIntent): boolean {
-  return intent.constraints.some((constraint) =>
-    constraint.type !== "required_stop" && constraint.type !== "required_stop_order",
-  ) || intent.waypoints.some((waypoint) => waypoint.stopDurationMinutes !== null)
-    || intent.allowReorder;
+export interface RoutePlan {
+  route: ComputedRoute;
+  stops: (DraftPlace & { selected: LocationResult })[];
 }
 
-function estimateMinutes(query: string): number {
-  return CATEGORY_MINUTES.find((entry) => entry.pattern.test(query))?.minutes ?? 30;
+export function tripTimezone(origin?: LocationResult | null, destination?: LocationResult | null) {
+  const zone = origin?.timezone ?? destination?.timezone ?? "UTC";
+  return isValidTimeZone(zone) ? zone : "UTC";
 }
 
-export async function resolveStopDurations(
-  runtime: ToolRuntime,
-  intent: StructuredTripIntent,
-  waypoints: LocationResult[],
-  estimates: Array<{ placeName: string; estimatedMinutes: number; isEstimate: boolean }>,
-): Promise<{ durations: StopDurationFact[]; assumptions: string[] }> {
-  const assumptions: string[] = [];
-  const durations: StopDurationFact[] = [];
-  for (const [index, waypoint] of waypoints.entries()) {
-    const requested = intent.waypoints[index]?.stopDurationMinutes ?? null;
-    const name = waypoint.name ?? waypoint.label;
-    if (requested !== null) {
-      durations.push({ name, durationSeconds: requested * 60, isEstimate: false });
-      continue;
-    }
-    const planned = estimates.find((estimate) =>
-      estimate.placeName && (name.toLocaleLowerCase().includes(estimate.placeName.toLocaleLowerCase())
-        || estimate.placeName.toLocaleLowerCase().includes((intent.waypoints[index]?.location.text ?? "").toLocaleLowerCase())),
-    );
-    if (planned) {
-      durations.push({
-        name,
-        durationSeconds: planned.estimatedMinutes * 60,
-        isEstimate: planned.isEstimate,
-      });
-      if (planned.isEstimate) {
-        assumptions.push(`Stop duration at ${name} is an estimate of ${planned.estimatedMinutes} minutes.`);
-      }
-      continue;
-    }
-    const result = await executeTool(runtime, "estimate_stop_duration", {
-      placeName: name,
-      category: intent.waypoints[index]?.location.text ?? waypoint.resultType,
-      requestedMinutes: null,
-    });
-    const minutes = result.success && typeof result.data === "object" && result.data !== null && "estimatedMinutes" in result.data
-      ? Number((result.data as { estimatedMinutes: number }).estimatedMinutes)
-      : estimateMinutes(intent.waypoints[index]?.location.text ?? name);
-    durations.push({ name, durationSeconds: minutes * 60, isEstimate: true });
-    assumptions.push(`Stop duration at ${name} is an estimate of ${minutes} minutes.`);
-  }
-  return { durations, assumptions };
-}
-
-async function computeRoute(
-  runtime: ToolRuntime,
+export function evaluatePlans(
+  state: ConversationState,
   origin: LocationResult,
   destination: LocationResult,
-  waypoints: LocationResult[],
-): Promise<ComputedRoute | null> {
-  const result = await executeTool(runtime, "compute_route", {
-    origin: { latitude: origin.latitude, longitude: origin.longitude },
-    destination: { latitude: destination.latitude, longitude: destination.longitude },
-    waypoints: waypoints.map((waypoint) => ({ latitude: waypoint.latitude, longitude: waypoint.longitude })),
-  });
-  return asRoute(result);
-}
-
-export async function evaluateTripProposal(options: {
-  runtime: ToolRuntime;
-  intent: StructuredTripIntent;
-  origin: LocationResult;
-  destination: LocationResult;
-  waypoints: LocationResult[];
-  route: ComputedRoute;
-  baselineRoute: ComputedRoute | null;
-  candidateRoutes: Array<{ location: LocationResult; route: ComputedRoute }>;
-  stopEstimates: Array<{ placeName: string; estimatedMinutes: number; isEstimate: boolean }>;
-}): Promise<{
-  intent: StructuredTripIntent;
-  waypoints: LocationResult[];
-  route: ComputedRoute;
-  evaluation: ConstraintEngineResult;
-  assumptions: string[];
-  alternativesEvaluated: number;
-  alternatives: RouteAlternative[];
-  stopDurations: StopDurationFact[];
-  baselineRoute: ComputedRoute | null;
-}> {
-  const timezone = options.origin.timezone ?? options.destination.timezone ?? "UTC";
-  const intent = normalizeTripConstraints(options.intent, getClock().now(), timezone);
-  const assumptions: string[] = [];
-  let baseline = options.baselineRoute;
-  if (!baseline && options.waypoints.length > 0) {
-    baseline = await computeRoute(options.runtime, options.origin, options.destination, []);
-  }
-  if (!baseline) baseline = options.waypoints.length === 0 ? options.route : null;
-
-  const optionalIndexes = intent.waypoints
-    .map((waypoint, index) => ({ waypoint, index }))
-    .filter(({ waypoint }) => waypoint.location.strength === "soft")
-    .map(({ index }) => index);
-  if (optionalIndexes.length > 0 && options.waypoints.length > 0) {
-    const requiredWaypoints = options.waypoints.filter((_, index) => !optionalIndexes.includes(index));
-    baseline = await computeRoute(options.runtime, options.origin, options.destination, requiredWaypoints) ?? baseline;
-  }
-
-  let selectedWaypoints = options.waypoints;
-  let selectedRoute = options.route;
-  const { durations, assumptions: stopAssumptions } = await resolveStopDurations(
-    options.runtime,
-    intent,
-    selectedWaypoints,
-    options.stopEstimates,
-  );
-  assumptions.push(...stopAssumptions);
-
-  const alternatives: RouteAlternative[] = [];
-  const evaluate = (waypoints: LocationResult[], route: ComputedRoute, stopDurations: StopDurationFact[]) =>
-    evaluateConstraints({
-      intent,
-      origin: options.origin,
-      destination: options.destination,
-      waypoints,
-      route,
-      baselineRoute: baseline,
-      stopDurations,
-      timezone,
-      clock: getClock(),
-      verifiedOrder: options.waypoints.map(w => w.id),
-      alternativesEvaluated: Math.max(alternatives.length, 1),
-    });
-
-  const pushAlternative = (
-    id: string,
-    waypoints: LocationResult[],
-    route: ComputedRoute,
-    stopDurations: StopDurationFact[],
-  ) => {
-    const evaluation = evaluate(waypoints, route, stopDurations);
-    alternatives.push({
-      id,
-      origin: options.origin,
-      destination: options.destination,
-      waypoints,
-      route,
-      extraDistanceMeters: baseline ? route.distanceMeters - baseline.distanceMeters : 0,
-      extraDurationSeconds: baseline ? route.durationSeconds - baseline.durationSeconds : 0,
-      evaluation,
-    });
+  plans: RoutePlan[],
+  durations: Map<string, StopDurationFact>,
+): TripProposal[] {
+  const now = getClock().now();
+  const timezone = tripTimezone(origin, destination);
+  const { draft } = state;
+  const baseline = state.baseline ?? (draft.stops.length === 0 ? plans[0]!.route : null);
+  const intent: StructuredTripIntent = {
+    ...createEmptyTripIntent(),
+    origin: { text: draft.origin!.query, strength: "hard" },
+    destination: { text: draft.destination!.query, strength: "hard" },
+    allowReorder: draft.allowReorder,
+    waypoints: draft.stops.map(stop => ({
+      location: { text: stop.query, strength: "hard" },
+      stopDurationMinutes: stop.minutes,
+    })),
   };
-
-  pushAlternative("primary", selectedWaypoints, selectedRoute, durations);
-
-  for (const [index, candidate] of options.candidateRoutes.slice(0, MAX_ALTERNATIVES).entries()) {
-    if (options.waypoints.length !== 1 || candidate.location.id === options.waypoints[0]!.id) continue;
-    const waypoints = [candidate.location];
-    const stopDurations = durations.map((duration, durationIndex) =>
-      durationIndex === durations.length - 1
-        ? { ...duration, name: candidate.location.name ?? candidate.location.label }
-        : duration,
-    );
-    pushAlternative(`candidate-${index}`, waypoints, candidate.route, stopDurations);
-  }
-
-  if (intent.allowReorder && selectedWaypoints.length > 1 && selectedWaypoints.length <= 3) {
-    for (const permutation of waypointPermutations(selectedWaypoints).slice(1, MAX_ALTERNATIVES)) {
-      const route = await computeRoute(options.runtime, options.origin, options.destination, permutation);
-      if (!route) continue;
-      const remapped = permutation.map((waypoint) => {
-        const originalIndex = selectedWaypoints.findIndex((item) => item.id === waypoint.id);
-        return durations[originalIndex] ?? { name: waypoint.name ?? waypoint.label, durationSeconds: 0, isEstimate: true };
-      });
-      pushAlternative(`order-${permutation.map((item) => item.id).join("-")}`, permutation, route, remapped);
+  const explicit = mergeConstraints(draft.constraints, [], now, timezone);
+  // Derive visit requirements per stop ID so repeated queries stay distinct.
+  const derived = deriveConstraints({
+    ...intent,
+    waypoints: draft.stops.map(stop => ({
+      location: { text: stop.id, strength: "hard" },
+      stopDurationMinutes: stop.minutes,
+    })),
+  }, now, timezone);
+  intent.constraints = [...explicit, ...derived].map(constraint => {
+    if (constraint.type === "required_stop_duration") return constraint;
+    if (constraint.type === "required_stop_order") {
+      return { ...constraint, wording: draft.stops.map(stop => stop.query).join(" → ") };
     }
-  }
-
-  const ranked = rankAlternatives(alternatives, intent.constraints);
-  const selected = ranked[0] ?? alternatives[0]!;
-  selectedWaypoints = selected.waypoints;
-  selectedRoute = selected.route;
-  const selectedResolved = selected.waypoints === options.waypoints
-    ? { durations, assumptions }
-    : await resolveStopDurations(options.runtime, intent, selected.waypoints, options.stopEstimates);
-  const selectedDurations = selectedResolved.durations;
-  const evaluation = evaluateConstraints({
-    intent,
-    origin: options.origin,
-    destination: options.destination,
-    waypoints: selectedWaypoints,
-    route: selectedRoute,
-    baselineRoute: baseline,
-    stopDurations: selectedDurations,
-    timezone,
-    clock: getClock(),
-    verifiedOrder: options.waypoints.map(w => w.id),
-    alternativesEvaluated: alternatives.length,
+    const target = [draft.origin, draft.destination, ...draft.stops].find(place => place?.id === constraint.target);
+    if (!target) return constraint;
+    return { ...constraint, target: target.query, wording: constraint.type === "required_stop" ? target.query : constraint.wording };
   });
-  evaluation.rankingExplanation = rankingExplanation(selected, ranked);
-  evaluation.assumptions = [...evaluation.assumptions, ...assumptions];
-  const contradictions = contradictoryConstraintIssues(intent);
-  if (contradictions.length > 0) {
-    evaluation.conflicts = [...contradictions, ...evaluation.conflicts];
-    evaluation.feasibility = "infeasible";
-    evaluation.canConfirm = false;
-  }
-  return {
-    intent,
-    waypoints: selectedWaypoints,
-    route: selectedRoute,
-    evaluation,
-    assumptions: evaluation.assumptions,
-    alternatives: contradictions.length ? [] : ranked.filter(item =>
-      item.route !== selectedRoute && item.evaluation.feasibility === "feasible"),
-    alternativesEvaluated: ranked.length,
-    stopDurations: selectedDurations,
-    baselineRoute: baseline,
-  };
-}
 
-export function applyEvaluationToProposal(
-  proposal: TripProposal,
-  evaluation: ConstraintEngineResult,
-  stopDurations: StopDurationFact[],
-  hasConstraints: boolean,
-): TripProposal {
-  const next: TripProposal = {
-    ...proposal,
-    estimatedStopDurationSeconds: evaluation.stopDurationSeconds,
-    estimatedTripDurationSeconds: evaluation.tripDurationSeconds,
-    waypoints: proposal.waypoints.map((waypoint, index) => ({
-      ...waypoint,
-      estimatedStopDurationSeconds: stopDurations[index]?.durationSeconds ?? waypoint.estimatedStopDurationSeconds,
-    })),
-  };
-  if (!hasConstraints && proposal.waypoints.length === 0) {
-    return next;
-  }
-  return {
-    ...next,
-    departureAt: evaluation.departureAt,
-    estimatedArrivalAt: evaluation.arrivalAt,
-    timezone: evaluation.timezone,
-    detourDistanceMeters: evaluation.detourDistanceMeters,
-    detourDurationSeconds: evaluation.detourDurationSeconds,
-    stopDurations: stopDurations.map((stop) => ({
-      name: stop.name,
-      durationSeconds: stop.durationSeconds,
-      isEstimate: stop.isEstimate,
-    })),
-    constraintEvaluations: evaluation.evaluations,
-    conflicts: evaluation.conflicts,
-    feasibility: evaluation.feasibility,
-    canConfirm: evaluation.canConfirm,
-    requiresUnknownAcknowledgement: evaluation.requiresUnknownAcknowledgement,
-    rankingExplanation: evaluation.rankingExplanation,
-    arrivalDeadlineAt: evaluation.arrivalDeadlineAt,
-    assumptions: [...proposal.assumptions, ...evaluation.assumptions.filter((item) => !proposal.assumptions.includes(item))],
-    unresolvedConstraints: evaluation.evaluations
-      .filter((item) => item.status === "unknown" || item.status === "violated")
-      .map((item) => `${item.strength}: ${item.explanation}`),
-  };
+  const evaluated = plans.map(({ route, stops }, index) => {
+    const waypoints = stops.map(stop => stop.selected);
+    const stopDurations = stops.map(stop => ({
+      ...durations.get(stop.id)!,
+      name: displayName(stop.selected),
+    }));
+    // Use the stop ID for duration matching, including repeated visits to
+    // the same business. Keep verified names in the public proposal.
+    const evaluation = evaluateConstraints({
+      intent: {
+        ...intent,
+        waypoints: stops.map(stop => intent.waypoints[draft.stops.findIndex(place => place.id === stop.id)]!),
+      },
+      origin, destination, waypoints, route, timezone,
+      stopDurations: stopDurations.map((duration, i) => ({ ...duration, name: stops[i]!.id })),
+      baselineRoute: baseline,
+      clock: { now: () => now },
+      verifiedOrder: draft.stops.map(stop => stop.selected!.id),
+      alternativesEvaluated: plans.length,
+    });
+    const alternative: RouteAlternative = {
+      id: String(index), origin, destination, waypoints, route, evaluation,
+      extraDistanceMeters: route.distanceMeters - (baseline?.distanceMeters ?? 0),
+      extraDurationSeconds: route.durationSeconds - (baseline?.durationSeconds ?? 0),
+    };
+    return { alternative, stopDurations };
+  });
+  const ranked = rankAlternatives(evaluated.map(item => item.alternative), intent.constraints);
+  // Keep the requested route visible, even when a different route meets more constraints.
+  const primary = evaluated[0]!.alternative;
+  const ordered = [primary, ...ranked.filter(item => item !== primary)];
+  return ordered.map(item => {
+    const { route, waypoints, evaluation } = item;
+    const { stopDurations } = evaluated[Number(item.id)]!;
+    const assumptions = [...evaluation.assumptions];
+    for (const stop of stopDurations) {
+      if (stop.isEstimate) assumptions.push(`Stop duration at ${stop.name} is an estimate of ${stop.durationSeconds / 60} minutes.`);
+    }
+    const ranking = item === ranked[0] ? rankingExplanation(item, ranked) : null;
+    return {
+      proposalId: randomUUID(),
+      revision: state.revision + 1,
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+      origin: { ...origin, estimatedStopDurationSeconds: 0 },
+      destination: { ...destination, estimatedStopDurationSeconds: 0 },
+      waypoints: waypoints.map((place, index) => ({
+        ...place, estimatedStopDurationSeconds: stopDurations[index]!.durationSeconds,
+      })),
+      route,
+      totalDistanceMeters: route.distanceMeters,
+      estimatedDrivingDurationSeconds: route.durationSeconds,
+      estimatedStopDurationSeconds: evaluation.stopDurationSeconds,
+      estimatedTripDurationSeconds: evaluation.tripDurationSeconds,
+      departureAt: evaluation.departureAt,
+      estimatedArrivalAt: evaluation.arrivalAt,
+      timezone: evaluation.timezone,
+      detourDistanceMeters: evaluation.detourDistanceMeters,
+      detourDurationSeconds: evaluation.detourDurationSeconds,
+      stopDurations,
+      constraintEvaluations: evaluation.evaluations,
+      conflicts: evaluation.conflicts,
+      feasibility: evaluation.feasibility,
+      canConfirm: evaluation.canConfirm,
+      requiresUnknownAcknowledgement: evaluation.requiresUnknownAcknowledgement,
+      rankingExplanation: ranking,
+      arrivalDeadlineAt: evaluation.arrivalDeadlineAt,
+      assumptions,
+      unresolvedConstraints: evaluation.evaluations
+        .filter(item => item.status === "unknown" || item.status === "violated")
+        .map(item => `${item.strength}: ${item.explanation}`),
+      explanation: evaluation.conflicts[0]?.explanation ?? ranking ?? "Verified route for the requested stops.",
+    };
+  });
 }

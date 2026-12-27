@@ -668,12 +668,18 @@ export function DashboardPage() {
 
                 {route ? (
                   <div className="border-t border-slate-200">
-                    <TripActions
-                      trip={savedTrip}
-                      isSaving={tripStatus === "saving"}
-                      error={tripError}
-                      onSave={() => void handleSaveTrip()}
-                    />
+                    {previewRef.current ? (
+                      <button type="button" className="btn btn-secondary m-4" onClick={() => setActiveTab("chat")}>
+                        Review trip in AI Chat
+                      </button>
+                    ) : (
+                      <TripActions
+                        trip={savedTrip}
+                        isSaving={tripStatus === "saving"}
+                        error={tripError}
+                        onSave={() => { if (!previewRef.current) void handleSaveTrip(); }}
+                      />
+                    )}
                     <LiveNavigationPanel navigation={navigation} />
                     <RouteSummary
                       route={route}

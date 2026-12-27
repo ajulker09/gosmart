@@ -6,8 +6,9 @@ import { evaluateConstraints } from "../src/ai/constraint-engine.js";
 import { normalizeTripConstraints } from "../src/ai/constraint-normalize.js";
 import { evaluateOpeningHours } from "../src/ai/opening-hours.js";
 import { rankAlternatives, waypointPermutations, type RouteAlternative } from "../src/ai/route-optimizer.js";
-import { applyIntentExtraction } from "../src/ai/trip-intent.reducer.js";
-import { extractedIntent } from "./ai.fixtures.js";
+import { applyUpdate } from "../src/ai/draft.js";
+import { createEmptyConversationState } from "../src/ai/conversation.store.js";
+import { RequestBudget } from "../src/ai/budget.js";
 import { totalTripDurationSeconds, zonedTimeToUtc } from "../src/ai/time-math.js";
 
 const clock = { now: () => new Date("2026-06-15T12:00:00.000Z") };
@@ -251,83 +252,26 @@ describe("deterministic constraint engine", () => {
   });
 });
 
-describe("constraint extraction and multi-turn updates", () => {
-  it("extracts hard deadlines and soft ranking preferences without converting hard to soft", () => {
-    setClock(clock);
-    const first = applyIntentExtraction(createEmptyTripIntent(), extractedIntent({
-      destinationChange: { operation: "set", location: { text: "Airport", strength: "hard" } },
-      preferenceChanges: [
-        { category: "arrival_deadline", operation: "set", value: "by 10 AM", strength: "hard", target: null },
-        { category: "route_preference", operation: "add", value: "minimize driving time", strength: "soft", target: null },
-      ],
-    }));
-    expect(first.tripIntent.constraints.some((item) => item.type === "arrival_deadline" && item.strength === "hard")).toBe(true);
-    expect(first.tripIntent.constraints.some((item) => item.type === "minimize_driving_time" && item.strength === "soft")).toBe(true);
-
-    const softened = applyIntentExtraction(first.tripIntent, extractedIntent({
-      intent: "modify_trip",
-      preferenceChanges: [
-        { category: "arrival_deadline", operation: "set", value: "around 10 AM if possible", strength: "soft", target: null },
-      ],
-    }));
-    expect(softened.tripIntent.arrivalDeadline?.strength).toBe("hard");
-
-    const relaxed = applyIntentExtraction(softened.tripIntent, extractedIntent({
-      intent: "modify_trip",
-      constraintChanges: [{
-        operation: "relax",
-        type: "arrival_deadline",
-        strength: "soft",
-        wording: "around 10 AM if possible",
-        target: null,
-        timestamp: null,
-        durationSeconds: null,
-        distanceMeters: null,
-        amount: null,
-        currency: null,
-        rangeMeters: null,
-      }],
-    }));
-    expect(relaxed.tripIntent.constraints.find((item) => item.type === "arrival_deadline")?.strength).toBe("soft");
-  });
-
-  it("preserves an unchanged deadline when a stop is removed", () => {
-    setClock(clock);
-    const current = createEmptyTripIntent();
-    current.destination = { text: "Airport", strength: "hard" };
-    current.arrivalDeadline = { value: "by 10 AM", strength: "hard", target: null };
-    current.waypoints = [
-      { location: { text: "Cafe", strength: "hard" }, stopDurationMinutes: 20 },
-      { location: { text: "Pharmacy", strength: "hard" }, stopDurationMinutes: null },
-    ];
-    const update = applyIntentExtraction(normalizeTripConstraints(current, clock.now(), "UTC"), extractedIntent({
-      intent: "modify_trip",
-      waypointChanges: [{ operation: "remove", matchText: "Cafe", position: null, waypoint: null }],
-    }));
-    expect(update.tripIntent.arrivalDeadline?.value).toBe("by 10 AM");
-    expect(update.tripIntent.waypoints.map((item) => item.location.text)).toEqual(["Pharmacy"]);
-    expect(update.tripIntent.constraints.some((item) => item.type === "arrival_deadline")).toBe(true);
-    expect(update.tripIntent.constraints.some((item) => item.type === "required_stop" && item.target === "Cafe")).toBe(false);
-  });
-
-  it("does not duplicate restated stops and keeps the requested order", () => {
-    setClock(clock);
-    const current = createEmptyTripIntent();
-    current.origin = { text: "Home", strength: "hard" };
-    current.destination = { text: "Airport", strength: "hard" };
-    current.waypoints = [
-      { location: { text: "Market", strength: "hard" }, stopDurationMinutes: 15 },
-      { location: { text: "Museum", strength: "hard" }, stopDurationMinutes: 10 },
-    ];
-    const update = applyIntentExtraction(normalizeTripConstraints(current, clock.now(), "America/Toronto"), extractedIntent({
-      intent: "modify_trip",
-      waypointChanges: [
-        { operation: "add", matchText: null, position: 1, waypoint: { location: { text: "Market", strength: "hard" }, stopDurationMinutes: 15 } },
-        { operation: "add", matchText: null, position: 2, waypoint: { location: { text: "Museum", strength: "hard" }, stopDurationMinutes: 10 } },
-      ],
-    }));
-    expect(update.tripIntent.waypoints.map((item) => item.location.text)).toEqual(["Market", "Museum"]);
-    expect(update.tripIntent.constraints.filter((item) => item.type === "required_stop_order")).toHaveLength(1);
+describe("constraint editing", () => {
+  it("keeps hard limits until the user explicitly relaxes them", () => {
+    const state = createEmptyConversationState();
+    const budget = new RequestBudget();
+    const turn = { state, budget, attempts: new Map(), userId: "u", locationRequest: false,
+      intent: "plan_trip" as const, message: "Arrive by 10 AM and minimize driving time" };
+    const deadline = { type: "arrival_deadline", wording: "by 10 AM" };
+    try {
+      expect(applyUpdate(turn, { edits: [], constraints: [
+        { action: "set", ...deadline, strength: "hard" },
+        { action: "set", type: "minimize_driving_time", wording: "minimize driving time", strength: "soft" },
+      ] }).ok).toBe(true);
+      expect(applyUpdate(turn, { edits: [], constraints: [{ action: "set", ...deadline, strength: "soft" }] }).ok).toBe(false);
+      expect(state.draft.constraints.map(item => item.strength)).toEqual(["hard", "soft"]);
+      turn.message = "Relax the by 10 AM deadline";
+      expect(applyUpdate(turn, { edits: [], constraints: [{ action: "relax", ...deadline }] }).ok).toBe(true);
+      expect(state.draft.constraints[0]?.strength).toBe("soft");
+    } finally {
+      budget.close();
+    }
   });
 });
 

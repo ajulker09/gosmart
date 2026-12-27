@@ -86,7 +86,7 @@ aiRouter.post(
       };
     }
     function finish(status: number, body: object) {
-      if (stream && response.headersSent) response.end(JSON.stringify({ status, body }) + "\n");
+      if (stream) response.status(response.headersSent ? 200 : status).end(JSON.stringify({ status, body }) + "\n");
       else response.status(status).json(body);
     }
     const cancel = () => { if (!response.writableEnded) budget.cancel(); };
@@ -115,17 +115,7 @@ aiRouter.post(
       outcome = result.locationRequest ? "gps" : result.proposal?.feasibility === "infeasible" ? "conflict"
         : result.proposal ? "proposal" : result.clarificationQuestion ? "clarification"
         : budget.failure ?? (result.intent === "plan_trip" ? "fallback" : "reply");
-      const destination = result.tripIntent.destination?.text;
-      finish(200, {
-        ...(destination && !result.proposal && !result.locationRequest ? { destinationQuery: destination } : {}),
-        options: result.updatedState.choices?.map(choice => choice.option),
-        message: result.message,
-        intent: result.intent,
-        tripIntent: result.tripIntent,
-        clarificationQuestion: result.clarificationQuestion,
-        proposal: result.proposal,
-        locationRequest: result.locationRequest,
-      });
+      finish(200, result);
     } catch (error) {
       if (error instanceof RequestCancelledError) {
         outcome = "cancelled";
@@ -144,7 +134,7 @@ aiRouter.post(
         error: timedOut ? "AI response timed out. Please try again."
           : invalid ? "AI returned an invalid response. Please try again."
           : "AI chat is temporarily unavailable. Please try again.",
-        ...(previous.tripIntent.destination ? { destinationQuery: previous.tripIntent.destination.text } : {}),
+        ...(previous.draft.destination ? { destinationQuery: previous.draft.destination.query } : {}),
       });
     } finally {
       active.delete(userId);
