@@ -1,5 +1,7 @@
 # Persistent AI conversations report
 
+> Historical record (cd1aaa1). User-owned conversations before later GPS changes. See the [archive index](README.md) for context.
+
 Branch `feature/conversation-persistence`, created from `feature/conversational-ai` at `a9ccf3c`.
 
 ## Architecture

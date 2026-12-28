@@ -1,5 +1,7 @@
 # Conversational AI overhaul
 
+> Historical record (87e3fb6). Implementation notes before the final report. See the [archive index](README.md) for context.
+
 ## 8–10. Verification, cleanup and documentation
 
 A second GPS trip used the nearest station. The comparison check revealed a dropped 10-minute visit and a zero-call response without a terminal NDJSON line. Corrected both and repeated the comparison. The evaluated arrivals were 12:37 and 12:38 PM against a 12:28 deadline. The alternate card retained the visit and conflict, took 499 ms and required no model calls. The full suite passed 139 backend and 67 frontend tests. Type checks, production builds and diff checks passed.
@@ -32,7 +34,7 @@ Branch `feature/conversational-ai` from `ff299b2`. The original branch remains a
 
 ## 1. Architecture and contracts
 
-Reviewed AGENTS.md, the source audit, implementation report, historical performance report from Git and existing chat, tool, confirmation and constraint code. The new [contracts](../apps/api/src/ai/agent-contracts.ts) keep a session draft with stable place identities, provider evidence, revision and clarification state. The existing shared HTTP response, proposal, GPS and progress contracts remain in use.
+Reviewed AGENTS.md, the source audit, implementation report, historical performance report from Git and existing chat, tool, confirmation and constraint code. The new [contracts](../../apps/api/src/ai/agent-contracts.ts) keep a session draft with stable place identities, provider evidence, revision and clarification state. The existing shared HTTP response, proposal, GPS and progress contracts remain in use.
 
 The model will use native function calls with compact context. The server applies edits, authorizes reads, validates provider evidence and feeds results back until a question, conversational reply or verified proposal. Confirmation stays on its authenticated endpoint. Reuse the registry, provider adapters, ranking, constraint engine, optimizer, budget and frontend. Retire the graph validator, graph executor, old planner, extraction and replanning prompts after integration.
 

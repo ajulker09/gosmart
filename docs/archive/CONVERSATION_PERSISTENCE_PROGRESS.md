@@ -1,5 +1,7 @@
 # Persistent AI conversations
 
+> Historical record (cd1aaa1). Migration and integration notes. See the [archive index](README.md) for context.
+
 Branch `feature/conversation-persistence` from `a9ccf3c` on `feature/conversational-ai`. No push.
 
 ## Status

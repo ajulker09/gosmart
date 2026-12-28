@@ -1,5 +1,7 @@
 # GoSmart conversational AI overhaul
 
+> Historical record (87e3fb6). Native function calls with session-local state. See the [archive index](README.md) for context.
+
 27 December 2026 · `feature/conversational-ai` · baseline `ff299b2`
 
 The API now runs one iterative agent. The original branch remains available. The former planner asked the model for a complete execution graph, validated dependencies and sometimes requested a revised graph. The new agent makes native OpenAI Responses function calls and receives the observed results before its next decision. The acknowledgement-only diagnostic path and graph implementation are gone.
@@ -18,15 +20,15 @@ flowchart LR
   Review -->|Reject| Draft
 ```
 
-[Chat service](../apps/api/src/ai/ai-chat.service.ts) serializes each session, works on a clone and commits a completed turn within the deadline. The [store](../apps/api/src/ai/conversation.store.ts) retains up to 500 sessions for 30 minutes after the last write, 12 messages and 50 cache entries per session. [Draft edits](../apps/api/src/ai/draft.ts) use stable stop IDs and preserve unedited requirements. A verified place, a requested query and a suggested candidate have distinct roles. A clarification can retain the rest of a complex trip.
+[Chat service](../../apps/api/src/ai/ai-chat.service.ts) serializes each session, works on a clone and commits a completed turn within the deadline. The [store](../../apps/api/src/ai/conversation.store.ts) retains up to 500 sessions for 30 minutes after the last write, 12 messages and 50 cache entries per session. [Draft edits](../../apps/api/src/ai/draft.ts) use stable stop IDs and preserve unedited requirements. A verified place, a requested query and a suggested candidate have distinct roles. A clarification can retain the rest of a complex trip.
 
-[Model context](../apps/api/src/ai/ai.service.ts) includes six recent role-labelled messages, the latest text, a compact draft, selected labels, candidates, pending question, GPS status and available route or evaluation summaries. Function calls and their outputs are paired by ID. The first turn exposes edits and questions, with trip reads when relevant. Subsequent calls expose tools for unresolved fields, route computation, evaluation and presentation as the state permits. A failed action returns an error to the model. Provider text is untrusted. The model receives neither credentials nor raw map geometry. The API uses the configured model, disables response storage and SDK retries, and logs timing and usage without conversation text.
+[Model context](../../apps/api/src/ai/ai.service.ts) includes six recent role-labelled messages, the latest text, a compact draft, selected labels, candidates, pending question, GPS status and available route or evaluation summaries. Function calls and their outputs are paired by ID. The first turn exposes edits and questions, with trip reads when relevant. Subsequent calls expose tools for unresolved fields, route computation, evaluation and presentation as the state permits. A failed action returns an error to the model. Provider text is untrusted. The model receives neither credentials nor raw map geometry. The API uses the configured model, disables response storage and SDK retries, and logs timing and usage without conversation text.
 
-The browser supplies GPS on request. The continuation finishes the suspended location call. An answered place card or matching typed label selects from stored candidates. A stored route alternative creates a new revision without a model call. A conflict button removes only the specified requirement and triggers fresh evaluation. The [dashboard](../apps/web/src/pages/DashboardPage.tsx) routes preview saves back to AI Chat. [Confirmation](../apps/api/src/ai/proposal.service.ts) checks the session, ID, revision, expiry and feasibility before the authenticated save. Unknown hard evidence requires acknowledgement. Rejection clears the preview and restores the prior saved trip where applicable.
+The browser supplies GPS on request. The continuation finishes the suspended location call. An answered place card or matching typed label selects from stored candidates. A stored route alternative creates a new revision without a model call. A conflict button removes only the specified requirement and triggers fresh evaluation. The [dashboard](../../apps/web/src/pages/DashboardPage.tsx) routes preview saves back to AI Chat. [Confirmation](../../apps/api/src/ai/proposal.service.ts) checks the session, ID, revision, expiry and feasibility before the authenticated save. Unknown hard evidence requires acknowledgement. Rejection clears the preview and restores the prior saved trip where applicable.
 
 ## Tools and limits
 
-The [agent tools](../apps/api/src/ai/agent-tools.ts) use the existing [registry](../apps/api/src/ai/tool-registry.ts) and Geoapify services. The server resolves IDs to coordinates and verifies current evidence before presentation.
+The [agent tools](../../apps/api/src/ai/agent-tools.ts) use the existing [registry](../../apps/api/src/ai/tool-registry.ts) and Geoapify services. The server resolves IDs to coordinates and verifies current evidence before presentation.
 
 | Functions | Inputs and result |
 | --- | --- |
@@ -41,7 +43,7 @@ The [agent tools](../apps/api/src/ai/agent-tools.ts) use the existing [registry]
 
 The model cannot call `save_trip`. A request permits ten model rounds, 24 actions and 20 uncached registry calls. Failed signatures are limited to two attempts. Independent geocodes and route sample searches can run concurrently. Successful provider reads are cached for 15 minutes. GPS freshness is five minutes. The default request deadline is 60 seconds, with a one-second browser allowance. Progress, cancellation and manual Directions remain available.
 
-[Constraint planning](../apps/api/src/ai/constraint-planning.ts) projects the draft into the existing [engine](../apps/api/src/ai/constraint-engine.ts). It binds visits to stable IDs, uses provider travel time, adds visit and waiting time, and checks limits with the trip timezone. A direct baseline is needed for detour checks. [Ranking](../apps/api/src/ai/route-optimizer.ts) compares bounded alternatives. A violated hard requirement blocks saving even when the user selects a different route.
+[Constraint planning](../../apps/api/src/ai/constraint-planning.ts) projects the draft into the existing [engine](../../apps/api/src/ai/constraint-engine.ts). It binds visits to stable IDs, uses provider travel time, adds visit and waiting time, and checks limits with the trip timezone. A direct baseline is needed for detour checks. [Ranking](../../apps/api/src/ai/route-optimizer.ts) compares bounded alternatives. A violated hard requirement blocks saving even when the user selects a different route.
 
 ## Live browser evidence
 

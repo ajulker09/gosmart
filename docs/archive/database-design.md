@@ -1,5 +1,7 @@
 # Database Design
 
+> Historical record (8daaccc). Schema and retention choices. See the [archive index](README.md) for context.
+
 ## Overview
 
 GoSmart uses PostgreSQL 17 through Prisma. The schema supports registered users, one active authentication session per user, persistent AI conversations, confirmed trip history, routing and personal preferences, and privacy-conscious AI evaluation events. Each conversation stores its message history and a JSONB agent state.

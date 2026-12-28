@@ -1,35 +1,37 @@
 # GoSmart implementation with conversational AI
 
+> Historical record (8daaccc). Latest application checks and the earlier implementation history. See the [archive index](README.md) for context.
+
 The application combines a React dashboard, Express API and shared TypeScript contracts. The conversational agent is on branch `feature/conversational-ai` at code commit `87e3fb6`. The [overhaul report](AI_OVERHAUL_REPORT.md) records the live runs and limitations. Persistent conversations were added on `feature/conversation-persistence` and are described in the [persistence report](CONVERSATION_PERSISTENCE_REPORT.md).
 
 ## Foundation and product
 
 | Area | Implementation | Evidence |
 |---|---|---|
-| Workspaces | npm, strict TypeScript, Vite, Express, shared route and proposal contracts | [Scripts](../package.json), [contracts](../packages/shared/src/index.ts) |
-| Persistence | PostgreSQL 17, Prisma, four migrations, user-owned conversations and trips and ordered stops, unique confirmation keys | [Schema](../apps/api/prisma/schema.prisma), [trip service](../apps/api/src/trips/trips.service.ts) |
-| Authentication | Registration, login, logout, session restoration, Argon2id, hashed session tokens, HTTP-only cookies, origin checks | [Auth](../apps/api/src/auth/auth.routes.ts), [session service](../apps/api/src/auth/session.service.ts) |
-| Directions | MapLibre, Geoapify autocomplete, forward and reverse geocoding, GPS or manual origin, up to eight intermediate stops, driving geometry, distance and ETA | [Dashboard](../apps/web/src/pages/DashboardPage.tsx), [routing](../apps/api/src/routes/geoapify-routing.provider.ts) |
-| Navigation | Browser position watch, remaining guidance, three off-route samples, accuracy-aware threshold, rerouting cooldown, stop tracking, development simulator | [Navigation](../apps/web/src/features/navigation/useLiveNavigation.ts) |
-| History | Explicit saving, status changes, reopen and recalculate, confirmed deletion | [History](../apps/web/src/features/trips/HistoryPanel.tsx) |
+| Workspaces | npm, strict TypeScript, Vite, Express, shared route and proposal contracts | [Scripts](../../package.json), [contracts](../../packages/shared/src/index.ts) |
+| Persistence | PostgreSQL 17, Prisma, four migrations, user-owned conversations and trips and ordered stops, unique confirmation keys | [Schema](../../apps/api/prisma/schema.prisma), [trip service](../../apps/api/src/trips/trips.service.ts) |
+| Authentication | Registration, login, logout, session restoration, Argon2id, hashed session tokens, HTTP-only cookies, origin checks | [Auth](../../apps/api/src/auth/auth.routes.ts), [session service](../../apps/api/src/auth/session.service.ts) |
+| Directions | MapLibre, Geoapify autocomplete, forward and reverse geocoding, GPS or manual origin, up to eight intermediate stops, driving geometry, distance and ETA | [Dashboard](../../apps/web/src/pages/DashboardPage.tsx), [routing](../../apps/api/src/routes/geoapify-routing.provider.ts) |
+| Navigation | Browser position watch, remaining guidance, three off-route samples, accuracy-aware threshold, rerouting cooldown, stop tracking, development simulator | [Navigation](../../apps/web/src/features/navigation/useLiveNavigation.ts) |
+| History | Explicit saving, status changes, reopen and recalculate, confirmed deletion | [History](../../apps/web/src/features/trips/HistoryPanel.tsx) |
 
 ## Agentic planning and constraints
 
-The OpenAI Responses API selects native functions iteratively. The backend validates edits to a per-conversation draft, resolves verified locations and returns actual tool evidence to the model. Stop IDs survive reordering. The agent can ask a question, inspect alternatives or present a verified route. Only a matching authenticated proposal revision can be confirmed. Infeasible trips are blocked and unknown hard constraints require acknowledgement. [Chat service](../apps/api/src/ai/ai-chat.service.ts) · [Confirmation](../apps/api/src/ai/proposal.service.ts)
+The OpenAI Responses API selects native functions iteratively. The backend validates edits to a per-conversation draft, resolves verified locations and returns actual tool evidence to the model. Stop IDs survive reordering. The agent can ask a question, inspect alternatives or present a verified route. Only a matching authenticated proposal revision can be confirmed. Infeasible trips are blocked and unknown hard constraints require acknowledgement. [Chat service](../../apps/api/src/ai/ai-chat.service.ts) · [Confirmation](../../apps/api/src/ai/proposal.service.ts)
 
-The deterministic engine evaluates arrival, stop duration, detour, available budget evidence, accessibility, fuel range and opening hours. Bounded ranking compares feasible alternatives using supported preferences. Provider evidence can be missing. The implementation has limited optimization objectives and no global optimum guarantee. [Constraint engine](../apps/api/src/ai/constraint-engine.ts) · [Optimizer](../apps/api/src/ai/route-optimizer.ts)
+The deterministic engine evaluates arrival, stop duration, detour, available budget evidence, accessibility, fuel range and opening hours. Bounded ranking compares feasible alternatives using supported preferences. Provider evidence can be missing. The implementation has limited optimization objectives and no global optimum guarantee. [Constraint engine](../../apps/api/src/ai/constraint-engine.ts) · [Optimizer](../../apps/api/src/ai/route-optimizer.ts)
 
 The agent uses compact role-labelled history, a current draft summary and state-specific tools. The browser supports GPS continuation, cancellation, interactive choices, preview cleanup and manual Directions. The temporary acknowledgement mode and former graph planner have been removed.
 
 ## Interface polish and proposal cleanup
 
-The dashboard uses a shared set of button, field, card and loading styles with a system font stack. The map and planning panel sit in bordered, rounded frames with a small surrounding gap. The AI chat shows selectable options as cards, presents each proposal as an itinerary with trip metrics and status-labelled constraints, and keeps the confirm and reject actions above the message input. Active navigation also shows a compact guidance overlay on the map. [Styles](../apps/web/src/index.css) · [Proposal card](../apps/web/src/components/dashboard/TripProposalCard.tsx)
+The dashboard uses a shared set of button, field, card and loading styles with a system font stack. The map and planning panel sit in bordered, rounded frames with a small surrounding gap. The AI chat shows selectable options as cards, presents each proposal as an itinerary with trip metrics and status-labelled constraints, and keeps the confirm and reject actions above the message input. Active navigation also shows a compact guidance overlay on the map. [Styles](../../apps/web/src/index.css) · [Proposal card](../../apps/web/src/components/dashboard/TripProposalCard.tsx)
 
-Rejecting a proposal or receiving a later response without a proposal removes its route, markers, summary and constraint results. If a saved trip was displayed before that proposal, the dashboard restores it. Replacement proposals keep that original saved trip. Manual edits and reopened history trips dismiss a pending proposal. Late responses from cancelled requests and repeated copies of settled proposals are ignored. [Dashboard](../apps/web/src/pages/DashboardPage.tsx) · [Chat](../apps/web/src/components/dashboard/AiChatPanel.tsx) · [Tests](../apps/web/src/test/proposal-cleanup.test.tsx)
+Rejecting a proposal or receiving a later response without a proposal removes its route, markers, summary and constraint results. If a saved trip was displayed before that proposal, the dashboard restores it. Replacement proposals keep that original saved trip. Manual edits and reopened history trips dismiss a pending proposal. Late responses from cancelled requests and repeated copies of settled proposals are ignored. [Dashboard](../../apps/web/src/pages/DashboardPage.tsx) · [Chat](../../apps/web/src/components/dashboard/AiChatPanel.tsx) · [Tests](../../apps/web/src/test/proposal-cleanup.test.tsx)
 
 ## Persistent conversations
 
-Each AI chat is a user-owned `Conversation` with ordered messages and a versioned JSONB agent state. A turn loads that state, runs the existing agent on a working copy and commits the new messages and state together. The AI Chat tab lists, creates, renames and deletes conversations. [Routes](../apps/api/src/conversations/conversations.routes.ts) · [Store](../apps/api/src/ai/conversation.store.ts) · [Chat panel](../apps/web/src/components/dashboard/AiChatPanel.tsx)
+Each AI chat is a user-owned `Conversation` with ordered messages and a versioned JSONB agent state. A turn loads that state, runs the existing agent on a working copy and commits the new messages and state together. The AI Chat tab lists, creates, renames and deletes conversations. [Routes](../../apps/api/src/conversations/conversations.routes.ts) · [Store](../../apps/api/src/ai/conversation.store.ts) · [Chat panel](../../apps/web/src/components/dashboard/AiChatPanel.tsx)
 
 ## Conversational reliability refinements
 
@@ -70,4 +72,4 @@ The isolated suite passed 139 backend and 67 frontend tests. Type checks and pro
 
 The 10-second target was exceeded on several turns. A 60-second configurable request deadline allows longer work. Physical GPS and exhaustive provider coverage remain unverified. The database preference, planning-session and evaluation-event tables remain schema-only for these workflows.
 
-For setup, follow the [README](../README.md), start PostgreSQL and deploy migrations before registration. The [decisions](decisions.md) and [testing notes](testing.md) describe the design and suite. The earlier assessment audit predates this stage.
+For setup, follow the README (`README.md`), start PostgreSQL and deploy migrations before registration. The [decisions](decisions.md) and [testing notes](testing.md) describe the design and suite. The earlier assessment audit predates this stage.

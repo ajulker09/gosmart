@@ -1,5 +1,7 @@
 # Testing Strategy
 
+> Historical record (8daaccc). Navigation tests and live routing with simulated movement. See the [archive index](README.md) for context.
+
 ## Wrong-turn verification
 
 Headless Chrome ran the development dashboard against the Express API, isolated PostgreSQL and live Geoapify. Each trip used autocomplete, Directions, Save this trip, the simulator at 120 km/h, Simulate wrong turn and History. The original trip remained associated with the navigation session.
