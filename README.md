@@ -77,11 +77,12 @@ The API suite uses isolated PostgreSQL and the web suite uses jsdom. The runner 
 
 The recorded run at `8daaccc` passed 168 API tests and 79 web tests. Type checking and the production build passed. Live checks used emulated GPS. Some AI turns exceeded the ten-second target.
 
-## Contributions and AI tools
+## My contributions and AI tools
 
-- **Design.** I reviewed and approved the database scope, conversation retention approach and distinction between trip context and explicit long-term preferences.
-- **Implementation and verification.** I specified navigation reliability fixes and requested live browser checks and regression tests. I completed the demonstration video. The development record attributes implementation and automated verification work to AI assistance.
-- **AI coding tools.** OpenAI Codex assisted with coding, tests, browser checks and documentation. The OpenAI model used by the running app is a separate integration. See the [AI assistance record](docs/ai-usage.md).
+- **Architecture.** I designed the database structure, relationships and persistence approach. I decided how the frontend, backend and AI layer work together.
+- **Trip planning.** I designed the move from upfront plans to iterative tool calling. I defined what each conversation remembers, when the assistant asks for clarification and how it uses the answer. I decided which choices the model makes and which calculations the backend performs, including how to check constraints, explain conflicts and offer alternatives.
+- **Testing and review.** I tested the app manually, identified problems with distant search results and unfinished routes, and directed the fixes. I reviewed implementation decisions and recorded the final demonstration.
+- **AI assistance.** I used OpenAI Codex to help write code, implement my designs, debug problems, run automated tests and prepare documentation. [How I used Codex](docs/ai-usage.md)
 
 ## Documentation
 

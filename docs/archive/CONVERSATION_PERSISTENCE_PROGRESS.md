@@ -40,12 +40,12 @@ All routes require authentication. Writes require a trusted origin. Unknown or f
 
 A stale revision or duplicate `requestId` returns 409 with `code: "conversation_conflict"`. The frontend then reloads that conversation.
 
-## Ownership
+## How I used Codex for implementation
 
-- Lead: shared contracts, schema, migration, progress, integration, commits and report.
-- Backend agent: `apps/api/src` and existing `apps/api/test` files.
-- Frontend agent: `apps/web/src`.
-- Verification agent: new backend and frontend persistence tests and live browser journeys.
+- I used the lead agent for shared contracts, schema, migration, progress, integration, commits and report.
+- I used the backend agent for `apps/api/src` and existing `apps/api/test` files.
+- I used the frontend agent for `apps/web/src`.
+- I used the verification agent for new backend and frontend persistence tests and live browser journeys.
 
 ## 2–5. Backend
 

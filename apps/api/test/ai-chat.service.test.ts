@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AiChatService } from "../src/ai/ai-chat.service.js";
+import { geoapifyProvider } from "../src/places/geoapify.provider.js";
+import { routeService } from "../src/routes/routes.service.js";
 import { MemoryConversationStore as ConversationStore } from "./conversation.fixture.js";
 import { call, reply, scriptedModel, update } from "./ai.fixtures.js";
 
@@ -114,6 +116,15 @@ describe("AI conversation service", () => {
       id: "gps:47.56,-52.71", label: "Current location", latitude: 47.56, longitude: -52.71,
       resultType: "gps",
     };
+    vi.spyOn(geoapifyProvider, "forwardGeocode").mockResolvedValue([{
+      id: "museum", label: "The Rooms", latitude: 47.565, longitude: -52.71,
+      resultType: "amenity", timezone: "America/St_Johns",
+    }]);
+    vi.spyOn(routeService, "compute").mockResolvedValue({
+      geometry: { type: "MultiLineString", coordinates: [[[-52.71, 47.56], [-52.71, 47.565]]] },
+      distanceMeters: 800, durationSeconds: 120,
+      legs: [{ distanceMeters: 800, durationSeconds: 120, instructions: [] }],
+    });
     const service = new AiChatService(store, scriptedModel(
       update({ edits: [
         { action: "set", field: "origin", selection: "gps" },
@@ -128,6 +139,7 @@ describe("AI conversation service", () => {
     });
     expect(response.locationRequest).toBeNull();
     expect(response.clarificationQuestion).toBeNull();
+    expect(response.proposal?.origin).toMatchObject(gps);
     expect(store.get("gps").draft.origin?.selected).toMatchObject({
       latitude: gps.latitude, longitude: gps.longitude, resultType: "gps",
     });

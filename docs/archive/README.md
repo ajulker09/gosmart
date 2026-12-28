@@ -15,6 +15,6 @@ These records describe earlier builds. Use the [current architecture](../ARCHITE
 | [Test coverage and simulated wrong turns](testing.md) | `8daaccc` | Navigation tests and live routing with simulated movement. |
 | [Database design](database-design.md) | `8daaccc` | Schema and retention choices. |
 | [Complete decision log](decisions.md) | `8daaccc` | Chronological decisions, including superseded designs. |
-| [Original AI assistance log](ai-usage.md) | `8daaccc` | Development assistance and review notes. |
+| [AI assistance by stage](ai-usage.md) | `8daaccc` | Development assistance and review notes. |
 
 Source links point to the current checkout. For the original code, use `git show <revision>:<path>` with the revision above. The pre-overhaul review was written against a working tree based on `3dd0e13`. The original Stage 13 report was recovered from Git.

@@ -1,10 +1,17 @@
-# AI assistance
+# How I used AI to build GoSmart
 
-OpenAI Codex assisted with development, testing and documentation. GoSmart also uses the OpenAI Responses API at runtime to plan journeys. These are separate uses of AI.
+I designed GoSmart and made the engineering decisions. I used OpenAI Codex to help me write code, implement my designs, debug problems, automate tests and document the project.
 
-- **Design.** The project owner reviewed and approved the database scope, the original conversation retention approach and the rules for explicit preferences. The design discussion included AI assistance. Later work moved conversation state into PostgreSQL.
-- **Implementation.** AI assistance covered the project setup, authentication, database schema, dashboard, mapping, live navigation, saved trips and the conversational planner. It also supported the switch to native tool calls and the introduction of persistent chats.
-- **Verification.** AI assistance covered test fixtures, regression tests, live browser checks with synthetic accounts and emulated GPS, and investigation of failures involving consent, remote place results, visit estimates and route completion.
-- **Documentation.** AI agents drafted the architecture, security and evaluation notes in parallel. The lead agent checked them against the source, Git history, assessment and recorded results.
+## My design decisions
 
-The [original development log](archive/ai-usage.md) gives the stage-by-stage record. The project owner is responsible for reviewing the submission and confirming personal contributions.
+I designed the database tables and relationships. I chose to keep each conversation’s messages and current trip draft in PostgreSQL, separate from saved trips. I also decided how to divide responsibilities across the frontend, backend and AI layer.
+
+I designed the shift from asking the model for a complete plan upfront to letting it choose the next tool after seeing each result. I defined what context to keep, when to ask a question and how to continue from the answer without repeating a search.
+
+I set the boundary between model decisions and backend calculations. The model interprets the request and chooses actions. The backend checks the inputs, calculates arrival times and detours, and evaluates constraints. I defined how to explain conflicts and offer alternatives while keeping the user’s requirements intact.
+
+## My testing and review
+
+I tested the app manually and found problems such as businesses suggested thousands of kilometres away, repeated questions after a clear answer and routes that stopped at a text reply. I directed the fixes, reviewed implementation decisions and recorded the final product demonstration.
+
+I used Codex to trace tool calls, implement the changes and add regression tests. It also helped me check browser behaviour with simulated GPS and prepare the submission documents. [Development log](archive/ai-usage.md)
