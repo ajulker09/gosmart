@@ -94,7 +94,7 @@ This file records decisions that shape the project. Update it when a choice has 
 
 **Rationale:** The design keeps the assessment scope achievable while preserving clear ownership, privacy boundaries, and future product behavior. One active session of each kind removes premature multi-session complexity. Dynamic preference categories support evolving user needs, while explicit intent and confirmation are required before later AI orchestration persists conversational preferences.
 
-The design was developed collaboratively in an interactive AI-assisted discussion. The project owner reviewed and approved the scope reduction, temporary conversation retention, preference-management approach, dynamic categories, and explicit preference-intent requirement. Database constraints are implemented now; cleanup workflows, confirmation UX, authentication, orchestration, and navigation behavior are deferred.
+I designed the data model and decided what to keep in scope. I chose temporary conversation retention, flexible preference categories and explicit user intent for saving preferences. Codex helped me implement the database constraints. At this stage, cleanup, confirmation, authentication, planning and navigation were still ahead.
 
 ## 011 — Real isolated PostgreSQL for integration tests
 

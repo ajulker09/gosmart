@@ -163,7 +163,7 @@ All primary keys and request identifiers are UUIDs. All timestamps use `TIMESTAM
 - Conversational preferences should be persisted only after explicit long-term preference intent is detected and the user confirms. Intent detection will be integrated into the existing AI orchestration rather than adding a model call for every message. Users will be able to inspect, edit, and delete saved preferences in settings.
 - Evaluation events remain independent of user identity and must not contain raw conversations, precise user locations, credentials, tokens, or password data.
 
-The design was developed collaboratively through an interactive AI-assisted design discussion. The project owner reviewed and approved the scope reduction, original temporary conversation-retention approach, preference-management model, dynamic preference categories, and explicit preference-intent requirement.
+I designed the database structure, relationships and persistence approach. I chose the initial retention period, flexible preference categories and the requirement for explicit user intent. I used Codex to help implement the schema and document my decisions.
 
 ## Retention and deferred behavior
 

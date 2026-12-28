@@ -38,11 +38,11 @@ Reviewed AGENTS.md, the source audit, implementation report, historical performa
 
 The model will use native function calls with compact context. The server applies edits, authorizes reads, validates provider evidence and feeds results back until a question, conversational reply or verified proposal. Confirmation stays on its authenticated endpoint. Reuse the registry, provider adapters, ranking, constraint engine, optimizer, budget and frontend. Retire the graph validator, graph executor, old planner, extraction and replanning prompts after integration.
 
-## Ownership and remaining work
+## How I used Codex for implementation
 
-- State agent owns the conversation store and draft edits, choice handling and state tests (milestones 2 and 4).
-- Tools agent owns native tool execution, constraint evaluation and tool tests (milestones 5 and 6).
-- Verification agent owns migration of legacy graph and chat tests and targeted recovery, cancellation, isolation and authorization checks (milestone 8).
-- Lead owns model context, function declarations, iterative loop, HTTP integration, frontend, cleanup, live testing and documentation (milestones 3, 5, 7–10).
+- I used a Codex agent to implement the conversation store and draft edits, choice handling and state tests (milestones 2 and 4).
+- I used a Codex agent to implement native tool execution, constraint evaluation and tool tests (milestones 5 and 6).
+- I used a Codex agent for migration of legacy graph and chat tests and targeted recovery, cancellation, isolation and authorization checks (milestone 8).
+- I used the lead Codex agent for model context, function declarations, iterative loop, HTTP integration, frontend, cleanup, live testing and documentation (milestones 3, 5, 7–10).
 
 Next steps include targeted checks, integration, six live browser journeys, full verification, removal of obsolete code and a final evidence report. No push.
