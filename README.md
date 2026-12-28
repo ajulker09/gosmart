@@ -4,10 +4,10 @@ GoSmart is a web app for planning and following driving trips. Enter addresses i
 
 ## Run locally
 
-Use Node.js 24 or later, npm 11 or later, Docker with Compose and a modern browser with WebGL. You need a Geoapify account for maps, places and routing, and an OpenAI API key for chat. Start Docker and clone the submitted branch. If you already have the repository, start with the copy command.
+Use Node.js 24 or later, npm 11 or later, Docker with Compose and a modern browser with WebGL. You need a Geoapify account for maps, places and routing, and an OpenAI API key for chat. Start Docker and clone the `main` branch. If you already have the repository, start with the copy command.
 
 ```bash
-git clone --branch feature/conversation-persistence https://github.com/ajulker09/gosmart.git
+git clone --branch main https://github.com/ajulker09/gosmart.git
 cd gosmart
 cp .env.example .env
 ```
@@ -30,12 +30,13 @@ The [example configuration](.env.example) contains local placeholders. Keep `.en
 
 ```bash
 npm ci
+npm run build --workspace @gosmart/shared
 docker compose up -d --wait postgres
 npm exec -w @gosmart/api -- prisma migrate deploy
 npm run dev
 ```
 
-Open `http://localhost:5173/register`, create an account with a password of at least 12 characters and open the dashboard. Vite forwards `/api` to Express. To check the database, run `curl --fail http://localhost:3001/api/health/db` in another terminal.
+The shared build creates the files that both apps import. Open `http://localhost:5173/register`, create an account with a password of at least 12 characters and open the dashboard. Vite forwards `/api` to Express. To check the database, run `curl --fail http://localhost:3001/api/health/db` in another terminal.
 
 Stop the servers with Ctrl+C and run `docker compose stop postgres`. The named volume keeps your development data.
 
