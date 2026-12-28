@@ -19,7 +19,7 @@ export function FormField({
     <div>
       <label
         htmlFor={id}
-        className="mb-2 block text-sm font-medium text-slate-700"
+        className="mb-1.5 block text-sm font-medium text-slate-700"
       >
         {label}
       </label>
@@ -28,14 +28,14 @@ export function FormField({
         id={id}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
-        className={`w-full rounded-md border bg-white px-3.5 py-3 text-[0.95rem] text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-2 ${
+        className={`w-full rounded-lg border bg-white px-3.5 py-2.5 shadow-xs text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:ring-3 ${
           error
             ? "border-red-500 focus:border-red-600 focus:ring-red-100"
-            : "border-slate-300 hover:border-slate-400 focus:border-blue-600 focus:ring-blue-100"
+            : "border-slate-200 hover:border-slate-300 focus:border-blue-600 focus:ring-blue-100"
         } ${className}`}
       />
       {error ? (
-        <p id={errorId} className="mt-1.5 text-sm text-red-600">
+        <p id={errorId} className="mt-1.5 text-xs text-red-600">
           {error}
         </p>
       ) : null}

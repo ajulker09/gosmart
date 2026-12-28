@@ -22,7 +22,7 @@ export function PasswordField({
     <div>
       <label
         htmlFor={id}
-        className="mb-2 block text-sm font-medium text-slate-700"
+        className="mb-1.5 block text-sm font-medium text-slate-700"
       >
         Password
       </label>
@@ -35,26 +35,26 @@ export function PasswordField({
           autoComplete={autoComplete}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
-          className={`w-full rounded-md border bg-white px-3.5 py-3 pr-12 text-[0.95rem] text-slate-900 outline-none transition focus:ring-2 ${
+          className={`w-full rounded-lg border bg-white px-3.5 py-2.5 shadow-xs pr-12 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:ring-3 ${
             error
               ? "border-red-500 focus:border-red-600 focus:ring-red-100"
-              : "border-slate-300 hover:border-slate-400 focus:border-blue-600 focus:ring-blue-100"
+              : "border-slate-200 hover:border-slate-300 focus:border-blue-600 focus:ring-blue-100"
           }`}
         />
         <button
           type="button"
           onClick={() => setVisible((current) => !current)}
           aria-label={visible ? "Hide password" : "Show password"}
-          className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-md text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-slate-500 transition hover:bg-slate-50 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
         >
           {visible ? (
             <svg
               aria-hidden="true"
               viewBox="0 0 24 24"
-              className="h-5 w-5"
+              className="h-[18px] w-[18px]"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
             >
               <path d="m3 3 18 18" />
               <path d="M10.6 10.7a2 2 0 0 0 2.7 2.7" />
@@ -64,10 +64,10 @@ export function PasswordField({
             <svg
               aria-hidden="true"
               viewBox="0 0 24 24"
-              className="h-5 w-5"
+              className="h-[18px] w-[18px]"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
             >
               <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
               <circle cx="12" cy="12" r="2.5" />
@@ -76,7 +76,7 @@ export function PasswordField({
         </button>
       </div>
       {error ? (
-        <p id={errorId} className="mt-1.5 text-sm text-red-600">
+        <p id={errorId} className="mt-1.5 text-xs text-red-600">
           {error}
         </p>
       ) : null}

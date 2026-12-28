@@ -8,6 +8,7 @@ export const routeCoordinateSchema = z.object({
 
 export const computeRouteRequestSchema = z.object({
   origin: routeCoordinateSchema,
+  forwardVia: routeCoordinateSchema.optional(),
   destination: routeCoordinateSchema,
   waypoints: z.array(routeCoordinateSchema).max(8).default([]),
 });

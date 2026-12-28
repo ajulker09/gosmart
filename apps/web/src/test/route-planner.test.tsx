@@ -158,6 +158,7 @@ describe("route planner", () => {
           }),
         );
       }
+      if (url === "/api/conversations") return Promise.resolve(Response.json({ conversations: [], nextCursor: null }));
       if (url === "/api/routes/compute") {
         return Promise.resolve(
           new Response(JSON.stringify({ route }), {

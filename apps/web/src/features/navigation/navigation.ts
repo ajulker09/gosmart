@@ -74,7 +74,7 @@ export function bearingDegrees(start: number[], end: number[]) {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-function routeGeometryLength(route: ComputedRoute) {
+export function routeGeometryLength(route: ComputedRoute) {
   return route.geometry.coordinates.reduce(
     (total, line) =>
       total +
@@ -260,11 +260,28 @@ export function positionAlongRoute(route: ComputedRoute, targetMeters: number) {
     : null;
 }
 
-export function createWrongTurnTarget(
-  position: OriginPosition,
-  distance = 350,
-) {
-  const heading = ((position.headingDegrees ?? 0) + 90) % 360;
+// Smooth the marker's bearing around a bend while keeping its centre on the road.
+export function simulatedPosition(route: ComputedRoute, metres: number, previousHeading?: number) {
+  const position = positionAlongRoute(route, metres);
+  if (!position) return null;
+  const before = positionAlongRoute(route, metres - 16)!;
+  const after = positionAlongRoute(route, metres + 16)!;
+  if (distanceMeters(before, after) > 1) {
+    position.headingDegrees = bearingDegrees(
+      [before.longitude, before.latitude],
+      [after.longitude, after.latitude],
+    );
+  }
+  // Spread sharp turns over successive updates, including across a route handoff.
+  if (previousHeading !== undefined) {
+    const delta = (position.headingDegrees - previousHeading + 540) % 360 - 180;
+    const rotation = Math.max(-45, Math.min(45, delta));
+    position.headingDegrees = (previousHeading + rotation + 360) % 360;
+  }
+  return position;
+}
+
+function probePoint(position: OriginPosition, heading: number, distance: number) {
   const angularDistance = distance / EARTH_RADIUS_METERS;
   const startLatitude = radians(position.latitude);
   const startLongitude = radians(position.longitude);
@@ -283,4 +300,81 @@ export function createWrongTurnTarget(
     latitude: (latitude * 180) / Math.PI,
     longitude: (longitude * 180) / Math.PI,
   };
+}
+
+function angleDifference(a: number, b: number) {
+  return Math.abs((a - b + 540) % 360 - 180);
+}
+
+/** Search hints only. The simulator never drives to a probe coordinate directly. */
+export function wrongTurnProbes(route: ComputedRoute, travelled: number) {
+  const length = routeGeometryLength(route);
+  const current = positionAlongRoute(route, travelled);
+  if (!current || length - travelled < 100) return [];
+  let junction = current;
+  for (let offset = travelled + 30; offset < Math.min(length - 20, travelled + 450); offset += 10) {
+    const before = positionAlongRoute(route, offset - 15)!;
+    const after = positionAlongRoute(route, offset + 15)!;
+    if (angleDifference(before.headingDegrees, after.headingDegrees) > 45) {
+      junction = before;
+      break;
+    }
+  }
+  const heading = junction.headingDegrees;
+  return [
+    probePoint(junction, heading, 480),
+    probePoint(junction, heading + 90, 450),
+    probePoint(junction, heading - 90, 450),
+  ];
+}
+
+/** Separate provider legs must meet at the same road point. */
+export function connectedGeometry(route: ComputedRoute) {
+  const lines = route.geometry.coordinates;
+  return lines.every((line, index) => {
+    if (!index) return true;
+    const previous = lines[index - 1]!.at(-1)!;
+    const next = line[0]!;
+    return distanceMeters(
+      { longitude: previous[0]!, latitude: previous[1]! },
+      { longitude: next[0]!, latitude: next[1]! },
+    ) <= 2;
+  });
+}
+
+/** Match the moving vehicle, including its direction, after the network round trip. */
+export function forwardMatch(route: ComputedRoute, current: OriginPosition): number | null {
+  if (!connectedGeometry(route)) return null;
+  const match = getNavigationProgress(route, current);
+  if (match.distanceFromRouteMeters > 2 || match.geometryProgressMeters > 250) return null;
+  const ahead = positionAlongRoute(route, match.geometryProgressMeters + 8);
+  if (!ahead || distanceMeters(current, ahead) < 1) return null;
+  const bearing = bearingDegrees([current.longitude, current.latitude], [ahead.longitude, ahead.latitude]);
+  if (angleDifference(current.headingDegrees ?? bearing, bearing) > 100) return null;
+  const initialHeading = positionAlongRoute(route, match.geometryProgressMeters + 1)!.headingDegrees;
+  for (let distance = 5; distance <= 35; distance += 5) {
+    const next = positionAlongRoute(route, match.geometryProgressMeters + distance)!;
+    if (angleDifference(initialHeading, next.headingDegrees) > 135) return null;
+  }
+  return match.geometryProgressMeters;
+}
+
+export function usableBranch(original: ComputedRoute, branch: ComputedRoute, start: number) {
+  if (!connectedGeometry(branch)) return false;
+  const length = routeGeometryLength(branch);
+  let outside = 0;
+  let previous = positionAlongRoute(branch, start);
+  if (!previous) return false;
+  for (let offset = start + 10; offset < Math.min(length, start + 850); offset += 10) {
+    const next = positionAlongRoute(branch, offset)!;
+    if (
+      distanceMeters(previous, next) > 12 ||
+      angleDifference(previous.headingDegrees, next.headingDegrees) > 125
+    ) return false;
+    previous = next;
+    const deviation = getNavigationProgress(original, next).distanceFromRouteMeters;
+    outside = deviation > 60 ? outside + 10 : 0;
+    if (outside >= 130 && length - offset >= 100) return true;
+  }
+  return false;
 }

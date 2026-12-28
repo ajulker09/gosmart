@@ -15,10 +15,10 @@ function NavigationIcon({ children }: { children: ReactNode }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
-      className="h-5 w-5"
+      className="h-[18px] w-[18px]"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -39,14 +39,14 @@ export function DashboardHeader({
 
   return (
     <header className="relative z-40 shrink-0 border-b border-slate-200 bg-white">
-      <div className="flex h-16 items-center justify-between px-4 sm:px-6">
+      <div className="flex h-14 items-center justify-between px-3 sm:px-4">
         <BrandMark />
         <nav aria-label="Dashboard navigation" className="flex items-center gap-1 sm:gap-2">
           <button
             type="button"
             aria-label="History"
             onClick={onHistory}
-            className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="btn btn-ghost h-9 px-2.5 sm:px-3"
           >
             <NavigationIcon>
               <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
@@ -57,7 +57,7 @@ export function DashboardHeader({
           <button
             type="button"
             aria-label="Settings"
-            className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="btn btn-ghost h-9 px-2.5 sm:px-3"
           >
             <NavigationIcon>
               <circle cx="12" cy="12" r="3" />
@@ -71,18 +71,18 @@ export function DashboardHeader({
               aria-label="Open profile menu"
               aria-expanded={profileOpen}
               onClick={() => setProfileOpen((open) => !open)}
-              className="grid h-10 w-10 place-items-center rounded-full bg-blue-600 text-sm font-semibold text-white shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+              className="grid h-8 w-8 place-items-center rounded-full bg-slate-900 text-xs font-semibold text-white transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
               {initial}
             </button>
             {profileOpen ? (
-              <div className="absolute right-0 top-12 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-                <div className="border-b border-slate-100 px-3 py-3">
-                  <p className="font-medium text-slate-900">{user?.name}</p>
-                  <p className="mt-0.5 truncate text-sm text-slate-500">{user?.email}</p>
+              <div className="absolute top-10 right-0 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-popover">
+                <div className="border-b border-slate-100 px-3 py-2.5">
+                  <p className="text-sm font-semibold text-slate-900">{user?.name}</p>
+                  <p className="mt-0.5 truncate text-xs text-slate-500">{user?.email}</p>
                 </div>
                 {logoutError ? (
-                  <p role="alert" className="mx-2 mt-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                  <p role="alert" className="alert-error mx-1 mt-2">
                     {logoutError}
                   </p>
                 ) : null}
@@ -90,7 +90,7 @@ export function DashboardHeader({
                   type="button"
                   onClick={onLogout}
                   disabled={isLoggingOut}
-                  className="mt-1 w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:text-slate-400"
+                  className="mt-1 w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:text-slate-400"
                 >
                   {isLoggingOut ? "Signing out…" : "Sign out"}
                 </button>

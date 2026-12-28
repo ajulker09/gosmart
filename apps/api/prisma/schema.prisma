@@ -40,6 +40,11 @@ enum EvaluationStatus {
   TIMEOUT
 }
 
+enum ConversationRole {
+  USER
+  ASSISTANT
+}
+
 model User {
   userId              String               @id @default(uuid()) @db.Uuid
   name                String               @db.VarChar(100)
@@ -52,6 +57,45 @@ model User {
   trips               Trip[]
   routingPreference   RoutingPreference?
   personalPreferences PersonalPreference[]
+  conversations       Conversation[]
+}
+
+model Conversation {
+  conversationId String                @id @default(uuid()) @db.Uuid
+  userId         String                @db.Uuid
+  title          String                @db.VarChar(80)
+  autoTitle      Boolean               @default(true)
+  createdAt      DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime              @default(now()) @db.Timestamptz(6)
+  user           User                  @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  messages       ConversationMessage[]
+  state          ConversationState?
+
+  @@index([userId, updatedAt(sort: Desc), conversationId(sort: Desc)])
+}
+
+model ConversationMessage {
+  messageId      String           @id @default(uuid()) @db.Uuid
+  conversationId String           @db.Uuid
+  position       Int
+  role           ConversationRole
+  content        String
+  metadata       Json?            @db.JsonB
+  requestId      String?          @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  conversation   Conversation     @relation(fields: [conversationId], references: [conversationId], onDelete: Cascade)
+
+  @@unique([conversationId, position])
+  @@unique([conversationId, requestId])
+}
+
+model ConversationState {
+  conversationId String       @id @db.Uuid
+  state          Json         @db.JsonB
+  schemaVersion  Int
+  revision       Int          @default(0)
+  updatedAt      DateTime     @default(now()) @db.Timestamptz(6)
+  conversation   Conversation @relation(fields: [conversationId], references: [conversationId], onDelete: Cascade)
 }
 
 model Session {

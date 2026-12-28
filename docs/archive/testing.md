@@ -1,5 +1,18 @@
 # Testing Strategy
 
+> Historical record (8daaccc). Navigation tests and live routing with simulated movement. See the [archive index](README.md) for context.
+
+## Wrong-turn verification
+
+Headless Chrome ran the development dashboard against the Express API, isolated PostgreSQL and live Geoapify. Each trip used autocomplete, Directions, Save this trip, the simulator at 120 km/h, Simulate wrong turn and History. The original trip remained associated with the navigation session.
+
+- Toronto, 100 Queen Street West to 220 Yonge Street. The original 385 m drive turned south on Bay Street. The car drove north and turned east on Dundas Street West. The replacement route was about 1.6 km. History showed COMPLETED.
+- Toronto, 100 Queen Street West to Meridian Hall via Royal Bank Plaza. The 1,306 m plan retained the stop in the reroute request. The 2,049 m replacement started on Bay Street and continued through Dundas Street West. The stop appeared as visited and History showed COMPLETED.
+- Boston, 700 to 500 Boylston Street. The vehicle took a side road before the planned Arlington Street turn. Geoapify returned a 780 m route from the moving car via subsequent intersections. The car reached the destination and History showed COMPLETED. Across 148 observed positions, the largest consecutive displacement was 8.34 m and the largest heading change was 46 degrees. The expected step at this speed is 8.33 m per 250 ms.
+- Toronto, City Hall library to Meridian Hall via Royal Bank Plaza. The first branch had already passed when the provider responded. The second search found a connected road and Geoapify supplied a 1,614 m reroute via King Street West. The final run recorded 238 positions, with a maximum step of 8.34 m and a maximum heading change of 45 degrees. History showed the visited stop and completed trip.
+
+An earlier Boston attempt from Congress Street found no matching branch and continued on the original road. Provider snapping and latency can change the outcome. See [decision 032](decisions.md#032--road-following-wrong-turns) for the limits. Automated tests also cover a delayed response, a reversed path, disconnected legs and the distinction between a forward point and an actual stop.
+
 GoSmart uses Vitest for all test execution, Supertest for Express integration tests, Testing Library with jsdom for React behavior, and a real isolated PostgreSQL 17 database for Prisma integration tests.
 
 ## Isolation
@@ -28,7 +41,9 @@ Vitest repeats the URL and `_test` checks before cleanup. Each test starts with 
 - Routing-provider unit tests validate ordered Geoapify waypoint construction, normalized multi-leg geometry, totals, instructions, malformed upstream responses, and timeout classification without external calls.
 - Route API integration tests cover trusted-origin and session enforcement, single-destination and ordered multi-stop calculations, coordinate and waypoint limits, rate limiting, and safe not-found/timeout/unavailable responses.
 - Frontend route tests cover coordinate-only request serialization, adding/removing/reordering stops, direction summaries, route and waypoint layers, complete-route camera fitting, and immediate invalidation after location changes.
-- Dashboard tests verify profile-menu logout and confirm selected locations and calculated route results survive switching from Directions to the mounted AI Chat placeholder and back.
+- Dashboard tests verify profile-menu logout and confirm selected locations and calculated route results survive switching from Directions to the mounted AI Chat panel and back.
+- AI tests exercise native function results, failed-tool feedback, cancellation, conversation isolation, stored candidate selection, stable stop IDs, GPS continuation, concurrent geocoding and forbidden writes. The constraint suite covers time, detours, fuel, evidence, ranking and visit durations. Proposal tests exercise confirmation, rejection and persistence. The [overhaul report](AI_OVERHAUL_REPORT.md) records live browser journeys and timing.
+- Conversation persistence tests cover ownership, isolation, concurrent revisions, duplicate requests, failed and cancelled turns, pagination, bounded model context and independent confirmed trips. Frontend tests cover restoration, switching and stale responses. See the [persistence report](CONVERSATION_PERSISTENCE_REPORT.md).
 - Live-navigation tests verify geometry projection, remaining guidance, progress along a route that retraces the same road, `watchPosition()` startup and teardown, permission errors, sustained off-route detection, visited-waypoint removal during rerouting, development simulator wrong turns, continued simulator movement along a recalculated route, ordered intermediate stops, and arrival when route endpoints are offset from selected places. Network and geolocation behavior are mocked, so the suite stores no coordinates and calls no external provider.
 - Map tests verify that the directional arrow uses movement bearing, that position updates centre the camera, and that navigation draws the remaining route without refitting the camera.
 - Trip API integration tests use the isolated PostgreSQL database. They cover atomic ordered-stop saves, repeated and concurrent confirmation-key requests, invalid input, status transitions including restart after completion or cancellation, intermediate-stop persistence, ownership, listing, deletion, authentication, and safe JSON errors for list failures, malformed JSON, and unknown API routes.
@@ -36,7 +51,9 @@ Vitest repeats the URL and `_test` checks before cleanup. Each test starts with 
 - Test TypeScript is checked as part of the root `npm run typecheck` command.
 - GitHub Actions provisions an isolated PostgreSQL service, applies migrations through `npm test`, then runs tests, type checking, and production builds.
 
-Browser verification uses the development frontend, API, PostgreSQL database, and Geoapify routing provider. It covers authentication, a route with an intermediate stop, saving, simulated navigation, a road-following wrong turn and reroute, arrival, completed history, reopening without duplicate saves, and confirmed deletion. Automated tests do not replace this check of map rendering and provider geometry.
+Browser verification uses the development frontend, API, PostgreSQL database, and Geoapify routing provider. It covers authentication, a route with an intermediate stop, saving, simulated navigation, a road-following wrong turn and reroute, arrival, completed history, reopening without duplicate saves, and confirmed deletion. Constraint-aware chat verification also uses live OpenAI and Geoapify requests. Automated tests do not replace this check of map rendering and provider geometry.
+
+Provider limitations observed during live checks: Geoapify often omits prices and wheelchair metadata, so those hard constraints remain unknown; opening hours may be present and are then evaluated against estimated arrival; along-route detours can be zero when the selected stop already lies on the baseline driving path.
 
 ## Commands
 

@@ -1,23 +1,10 @@
-# AI-Assisted Development
+# AI assistance
 
-GoSmart is being developed with AI assistance. This record makes that collaboration visible and keeps human review central.
+OpenAI Codex assisted with development, testing and documentation. GoSmart also uses the OpenAI Responses API at runtime to plan journeys. These are separate uses of AI.
 
-## Current module
+- **Design.** The project owner reviewed and approved the database scope, the original conversation retention approach and the rules for explicit preferences. The design discussion included AI assistance. Later work moved conversation state into PostgreSQL.
+- **Implementation.** AI assistance covered the project setup, authentication, database schema, dashboard, mapping, live navigation, saved trips and the conversational planner. It also supported the switch to native tool calls and the introduction of persistent chats.
+- **Verification.** AI assistance covered test fixtures, regression tests, live browser checks with synthetic accounts and emulated GPS, and investigation of failures involving consent, remote place results, visit estimates and route completion.
+- **Documentation.** AI agents drafted the architecture, security and evaluation notes in parallel. The lead agent checked them against the source, Git history, assessment and recorded results.
 
-AI assistance was used to scaffold the initial monorepo, write configuration and documentation, implement health checks and backend/frontend authentication, establish the practical Material-inspired GoSmart interface, add local PostgreSQL infrastructure, integrate Prisma, translate the approved database design into a schema and migrations, add Vitest, Supertest, and React Testing Library coverage with CI, integrate MapLibre with Geoapify's OSM Bright basemap, add one-shot browser geolocation with manual origin selection, implement server-owned Geoapify place-search and ordered-routing adapters, build the frontend route planner and visualization, redesign the dashboard as a responsive map-and-tools split layout, add live navigation with guarded rerouting and a development driving simulator, add saved-trip persistence and history, fix navigation camera, arrival, and trip-lifecycle issues found during verification, and run automated and browser verification.
-
-The database design was developed collaboratively through an interactive design discussion. The project owner made and approved the key decisions on scope reduction, temporary conversation retention, preference management, dynamic preference categories, and explicit preference-intent detection. AI assisted with analysis, schema implementation, documentation, and verification; generated changes remain subject to project-owner review.
-
-The project owner remains responsible for reviewing the generated code, understanding architectural choices, approving changes, and deciding what enters version control. Git commits for the navigation and trip-persistence work were created after the project owner requested logical commits following successful verification.
-
-## Working principles
-
-- AI-generated changes are reviewed and verified with the same care as human-authored changes.
-- Secrets and private data must not be placed in prompts, source files, logs, or commits.
-- AI output is not treated as trusted input. Code must pass relevant checks, and security-sensitive behavior needs explicit human review.
-- Material AI contributions and limitations should be recorded here as the project evolves.
-- AI should support learning: explanations should make data flow, tradeoffs, and assumptions understandable.
-
-## Not yet implemented
-
-There is no runtime AI integration in the application. No model provider, prompt system, agent loop, vector store, or AI-related user data processing has been added.
+The [original development log](archive/ai-usage.md) gives the stage-by-stage record. The project owner is responsible for reviewing the submission and confirming personal contributions.

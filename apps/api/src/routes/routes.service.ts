@@ -5,12 +5,13 @@ import type { RoutingProvider } from "./routes.types.js";
 export class RouteService {
   constructor(private readonly provider: RoutingProvider) {}
 
-  compute(request: ComputeRouteRequest) {
+  compute(request: ComputeRouteRequest, signal?: AbortSignal) {
     return this.provider.computeRoute([
       request.origin,
+      ...(request.forwardVia ? [request.forwardVia] : []),
       ...request.waypoints,
       request.destination,
-    ]);
+    ], signal, Boolean(request.forwardVia));
   }
 }
 

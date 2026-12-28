@@ -5,7 +5,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function parseTrip(value: unknown): SavedTrip {
+export function parseTrip(value: unknown): SavedTrip {
   if (!isRecord(value) || typeof value.tripId !== "string" || !["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"].includes(String(value.status)) || typeof value.totalDistanceMeters !== "number" || typeof value.estimatedDurationSeconds !== "number" || typeof value.createdAt !== "string" || typeof value.updatedAt !== "string" || !Array.isArray(value.stops)) {
     throw new Error("Invalid trip response");
   }

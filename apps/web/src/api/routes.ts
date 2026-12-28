@@ -108,6 +108,14 @@ export async function computeRoute(
   signal?: AbortSignal,
 ) {
   const body: ComputeRouteRequest = {
+    ...(request.forwardVia
+      ? {
+          forwardVia: {
+            latitude: request.forwardVia.latitude,
+            longitude: request.forwardVia.longitude,
+          },
+        }
+      : {}),
     origin: {
       latitude: request.origin.latitude,
       longitude: request.origin.longitude,

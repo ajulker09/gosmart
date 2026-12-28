@@ -5,6 +5,23 @@ import {
   RoutingProviderUnavailableError,
 } from "../src/routes/geoapify-routing.provider.js";
 
+  it("keeps a forward shaping point out of the user-visible stops", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(providerRoute));
+    const provider = new GeoapifyRoutingProvider(() => "server-key", fetchMock, 100);
+    const route = await provider.computeRoute([
+      { latitude: 47.5724, longitude: -52.7322 },
+      { latitude: 47.568, longitude: -52.74 },
+      { latitude: 47.5618, longitude: -52.7544 },
+    ], undefined, true);
+
+    const url = fetchMock.mock.calls[0]?.[0] as URL;
+    expect(url.searchParams.get("intermediate_waypoint_mode")).toBe("through_stop");
+    expect(route.geometry).toEqual(providerRoute.features[0]?.geometry);
+    expect(route.legs).toHaveLength(1);
+    expect(route.legs[0]).toMatchObject({ distanceMeters: 4200, durationSeconds: 620 });
+    expect(route.legs[0]?.instructions).toHaveLength(2);
+  });
+
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,

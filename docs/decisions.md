@@ -1,189 +1,31 @@
-# Architectural Decisions
+# Engineering decisions
 
-This file records decisions that shape the project. Update it when a choice has meaningful long-term consequences.
+These choices describe the application at `8daaccc`. The [full decision log](archive/decisions.md) records the earlier designs and why they changed.
 
-## 001 — npm workspaces monorepo
+## Application boundaries
 
-**Status:** Accepted
+The browser handles interaction, location permission, map rendering and live guidance. Express handles authentication, planning, provider calls and writes. Shared TypeScript types keep the two workspaces in agreement. Runtime checks still validate input because types alone cannot verify an HTTP request.
 
-**Decision:** Keep the frontend, backend, and shared contracts in one repository managed by npm workspaces.
+Vite forwards local API requests to Express. The map can load public tiles directly. Geocoding and routing use a separate server credential. Provider adapters translate Geoapify results into the same location and route types used by Directions and AI Chat.
 
-**Rationale:** One install and one lockfile keep local development simple. Workspace boundaries still make ownership clear, while shared contracts can be consumed without publishing a package.
+## Conversation and trip state
 
-## 002 — TypeScript project references
+The earlier planner asked a model to produce a complete execution graph. The current planner uses native function calls and returns results to the model after each step. This lets the model adjust when a lookup fails. Extra model calls can increase response time. The server limits the work and can finish an actionable route when the model stops early.
 
-**Status:** Accepted
+PostgreSQL stores the transcript separately from the current draft. Each turn commits both in one transaction. A revision check prevents an older turn from overwriting a newer one. A request ID detects duplicate submissions. This adds a database read and write per turn and lets a chat survive an API restart.
 
-**Decision:** Use a root TypeScript build that references each workspace, with strict compiler settings in every workspace.
+A preview is temporary. Confirming it saves a separate trip. The unique confirmation key prevents duplicate saves. A rejected preview restores any previously displayed saved trip. While navigation is active, the dashboard defers chat-driven changes to the map.
 
-**Rationale:** Project references provide a single type-check command and make workspace boundaries explicit. Strict checking catches mismatched assumptions early.
+## Location and route evidence
 
-## 003 — Shared health contract
+The server can reuse a recent GPS reading for five minutes. This reduces repeated prompts. It also means a conversation can retain precise location data until deletion. A named starting point takes precedence. The [privacy note](SECURITY_AND_PRIVACY.md) explains deletion and retention.
 
-**Status:** Superseded in part by decision 013
+A proximity hint alone can return a distant namesake. The planner checks the actual radius, including cached results. It uses verified route geometry for along-route searches and checks driving detours against the original journey. Sampling a few points keeps calls bounded and can miss a better option.
 
-**Decision:** Define the health endpoint response in `@gosmart/shared` and import it as a type from both applications.
+Visit durations are explicit or labelled estimates. The constraint engine uses provider driving times and checks the user's limits. A missing price or accessibility fact remains unknown. The user must acknowledge unknown hard requirements before confirming.
 
-**Rationale:** This small, real cross-boundary contract demonstrates the purpose of the shared package without adding a schema library before runtime validation is needed.
+## Navigation and testing
 
-## 004 — Development proxy
+The browser waits for three consecutive readings beyond the larger of 60 metres and reported accuracy before requesting a reroute. A 20-second cooldown reduces repeated requests. The simulator uses connected roads from the provider. A point ahead can discourage an immediate reversal without becoming a user stop. [Wrong-turn observations](archive/testing.md)
 
-**Status:** Accepted
-
-**Decision:** The browser calls `/api/...`; Vite proxies these requests to Express during development.
-
-**Rationale:** Relative URLs keep frontend code independent of a local backend hostname and avoid local cross-origin setup. Production routing is deliberately deferred until deployment requirements exist.
-
-## 005 — Minimal HTTP API
-
-**Status:** Superseded in part by decisions 009 and 010
-
-**Decision:** Use Express with built-in JSON parsing and no database, authentication, AI, mapping, or additional middleware yet.
-
-**Rationale:** Express provides the requested HTTP foundation. Limiting the initial surface area makes the request flow easy to understand and avoids speculative dependencies.
-
-## 006 — Tailwind CSS through its Vite plugin
-
-**Status:** Accepted
-
-**Decision:** Integrate Tailwind CSS using the official Vite plugin and a single CSS import.
-
-**Rationale:** This is Tailwind's direct Vite integration and requires no project-specific Tailwind configuration for the current interface.
-
-## 007 — Vite's built-in React compilation
-
-**Status:** Accepted
-
-**Decision:** Compile React TSX with Vite's built-in esbuild pipeline instead of adding a React-specific transform plugin.
-
-**Rationale:** The current interface does not need plugin-provided Fast Refresh or custom Babel transforms. Vite already understands TSX, so omitting the plugin keeps the initial dependency set smaller. It can be added later if its development features become valuable.
-
-## 008 — Local PostgreSQL through Docker Compose
-
-**Status:** Accepted
-
-**Decision:** Run PostgreSQL 17 locally through Docker Compose, bind it only to `127.0.0.1`, and persist its data in a named Docker volume. Compose reads development credentials from the root `.env` file.
-
-**Rationale:** A single container gives developers a reproducible database version without introducing application-level database dependencies yet. The localhost-only port limits network exposure, while the named volume keeps local data across container recreation.
-
-## 009 — Prisma with the PostgreSQL driver adapter
-
-**Status:** Accepted
-
-**Decision:** Use Prisma 7 with its PostgreSQL driver adapter in the API workspace. Generate the client inside the API source tree, exclude generated code from version control, and create one client lazily for reuse by backend requests.
-
-**Rationale:** Prisma 7 requires a driver adapter for direct PostgreSQL connections. Lazy client creation preserves the existing database-independent health endpoint when database configuration is missing, while a singleton avoids creating a connection pool per request. Generating during install and API builds keeps generated code synchronized without committing it.
-
-## 010 — Registered-user planning and trip schema
-
-**Status:** Accepted
-
-**Decision:** Model registered users, separate one-per-user authentication and planning sessions, retained trips with uniformly represented stops, structured routing preferences, flexible personal preferences, and user-independent evaluation events. Store temporary planning context as PostgreSQL JSONB and do not retain permanent conversation history.
-
-**Rationale:** The design keeps the assessment scope achievable while preserving clear ownership, privacy boundaries, and future product behavior. One active session of each kind removes premature multi-session complexity. Dynamic preference categories support evolving user needs, while explicit intent and confirmation are required before later AI orchestration persists conversational preferences.
-
-The design was developed collaboratively in an interactive AI-assisted discussion. The project owner reviewed and approved the scope reduction, temporary conversation retention, preference-management approach, dynamic categories, and explicit preference-intent requirement. Database constraints are implemented now; cleanup workflows, confirmation UX, authentication, orchestration, and navigation behavior are deferred.
-
-## 011 — Real isolated PostgreSQL for integration tests
-
-**Status:** Accepted
-
-**Decision:** Run database and API integration tests against a dedicated PostgreSQL 17 test service and apply the same committed migrations used by development. Require an `_test` database suffix and reject the development URL before any test cleanup.
-
-**Rationale:** A real PostgreSQL instance verifies native enums, JSONB, foreign keys, indexes, cascades, and manual check constraints that an in-memory substitute would not reproduce faithfully. A separate port, temporary data filesystem, URL guards, per-test cleanup, and explicit connection teardown protect development data while keeping tests repeatable locally and in CI.
-
-## 012 — Cookie-backed server sessions
-
-**Status:** Accepted
-
-**Decision:** Authenticate registered users with Argon2id password hashes and one database-backed session per user. Send a cryptographically random session token only through an HTTP-only, host-only, `SameSite=Lax` cookie; store only its SHA-256 lookup hash. Replace the previous session atomically on login and use exact configured-origin checks for state-changing authentication requests.
-
-**Rationale:** Server-side sessions make logout, expiration, and single-session invalidation explicit. Argon2id is purpose-built for password storage, while high-entropy session tokens need a fast one-way lookup hash rather than password hashing. SameSite cookies, production-only `Secure`, exact `Origin`/`Referer` validation, bounded JSON input, Zod validation, and per-IP rate limits provide layered protection without adding frontend or multi-session complexity.
-
-The default lifetime is seven days and can be configured from five minutes through 30 days. Session renewal, password reset, email verification, multi-factor authentication, and distributed rate-limit storage are deferred until their product or deployment requirements are defined.
-
-## 013 — Frontend authentication state and routing
-
-**Status:** Accepted
-
-**Decision:** Use React Router for public and protected routes, and one React context as the client-side source of authenticated user identity and session-check status. Restore identity from `GET /api/auth/me` before rendering protected content and keep frontend API types local with runtime response validation.
-
-**Rationale:** The server's HTTP-only cookie remains the authority, so the browser stores no password or session token in JavaScript-accessible storage. A single context avoids duplicated session requests and inconsistent route state. Loading-aware guards prevent protected-content flashes, while local runtime checks treat API JSON as untrusted without creating a shared contract until both workspaces consume one deliberately.
-
-The dashboard began as a temporary authenticated landing page. Decision 015 adds its basemap; planning state, navigation, AI behavior, password recovery, and complete account settings remain deferred.
-
-## 014 — Practical Material-inspired frontend foundation
-
-**Status:** Accepted
-
-**Decision:** Use a light interface with straight full-width app bars, white surfaces, blue primary actions, restrained corner radii, limited elevation, and familiar form patterns. Keep these choices in reusable layout, field, button, loading, and branding components.
-
-**Rationale:** GoSmart should read as an everyday navigation utility rather than a technology landing page. A quiet surface hierarchy and conventional navigation make authentication easier to understand, while the dashboard's responsive content shell can later accommodate a map and trip controls without redesigning the global app structure. Google products and Material Design inform interaction familiarity, but GoSmart retains its own name, mark, language, and visual identity.
-
-## 015 — MapLibre with a Geoapify basemap
-
-**Status:** Accepted
-
-**Decision:** Render the protected dashboard map with MapLibre GL JS and Geoapify's hosted OSM Bright style. Keep the Geoapify key in the root Vite environment, retain style-provided attribution, and isolate map lifecycle and fallback states in a reusable `MapView` component. Register MapLibre 6's ESM worker explicitly as a Vite `?worker&url` asset and exclude MapLibre from development dependency optimization.
-
-**Rationale:** MapLibre provides the requested interactive WebGL renderer, familiar navigation controls, and explicit resource cleanup without coupling GoSmart to proprietary map UI code. OSM Bright preserves a light appearance while providing substantially more navigation context than Positron. Browser comparison against OSM Liberty in St. John's showed clearer business, civic, park, and building information with less emphasis on dense transit-stop labels. Its style document supplies the required Geoapify, OpenStreetMap, and OpenMapTiles attribution. A Vite client key is visible to browsers by design, so deployment must use provider restrictions rather than treating it as a secret. Explicit worker registration prevents Vite 7's optimizer from generating a stale `.vite/deps/maplibre-gl-worker.mjs` URL and ensures development and production use the worker emitted from the installed MapLibre version.
-
-Search, directions, route rendering, and planning controls remain outside this stage. Decision 016 adds one-shot geolocation separately. Tests mock the renderer so normal automation does not require WebGL, a provider credential, or external network access.
-
-## 016 — One-shot browser geolocation with manual fallback
-
-**Status:** Accepted
-
-**Decision:** Request location only in response to the map's **My location** action using `navigator.geolocation.getCurrentPosition()`. Render the validated position and reported accuracy in a local MapLibre GeoJSON source, then centre the map on it. Provide click-to-select manual origin as an equal fallback. Keep both GPS and manual coordinates only in the current `MapView` instance.
-
-**Rationale:** A one-shot, user-initiated request supplies the origin needed for future planning without continuous background tracking or unnecessary retention. Permission denial, unavailable positioning, timeout, unsupported browsers, and invalid coordinate data receive safe messages and preserve the manual path. No coordinates are placed in URLs, logs, browser storage, API requests, or the database. Continuous tracking, route calculation, and persistence remain deferred.
-
-## 017 — Server-owned place provider behind normalized contracts
-
-**Decision:** Keep Geoapify autocomplete, forward geocoding, and reverse geocoding inside a reusable backend provider adapter. Authenticated Express endpoints validate inputs, enforce a shared per-minute rate limit, abort upstream calls after five seconds, and return provider-independent `LocationResult` contracts from the shared workspace. The frontend debounces autocomplete by 300 milliseconds and cancels superseded browser requests.
-
-**Rationale:** The server-only `GEOAPIFY_API_KEY` is not exposed in frontend bundles, while normalized contracts prevent UI and future AI orchestration code from depending on Geoapify field names. The adapter is injected through a small `PlaceProvider` interface, allowing deterministic tests and a future provider replacement without changing consumers. GPS and manual origins use reverse geocoding only to improve their label; selecting coordinates does not persist them or start routing. Caching, directions, route calculation, and AI tool execution remain deferred.
-
-## 018 — Ordered stopover routing behind a reusable route service
-
-**Decision:** Calculate driving routes through an authenticated server endpoint backed by an injected `RoutingProvider` and a provider-independent `RouteService`. The API accepts origin, destination, and up to eight ordered intermediate coordinates; validates both request and Geoapify response structures with Zod; and returns normalized `MultiLineString` geometry, metre/second totals, legs, and instructions. Intermediate points use Geoapify's default stopover behavior, and their supplied order is preserved. The frontend stores route results only in component memory and invalidates them whenever any selected location or stop order changes.
-
-**Rationale:** Keeping the API key, provider response parsing, timeout, and rate limit on the server prevents credential exposure and gives future AI orchestration a stable route-calculation service rather than direct provider access. Preserving explicit order makes user intent predictable and avoids introducing automatic optimization. A blue MapLibre line with a white casing remains legible over the existing basemap. Live navigation, background location tracking, route persistence, traffic updates, AI tool invocation, and waypoint optimization remain deferred.
-
-## 019 — Persistent split dashboard with mounted tool tabs
-
-**Decision:** Use a viewport-height 70/30 map-and-panel grid on desktop and a contained vertical stack on mobile. Keep route/search state in `DashboardPage`, outside both tool tabs, and keep the AI Chat and Directions panels mounted while hiding the inactive panel. The directions panel owns its own scrolling area; the map remains independently interactive. The AI Chat surface contains only disabled placeholder controls.
-
-**Rationale:** Separating spatial context from planning controls follows familiar navigation-app patterns and gives directions enough vertical space without covering the map. Mounted tabs preserve route results, ordered stops, selected locations, and field state during tab switches. The responsive stack avoids squeezing either surface on phones. At the time of this decision, History, Settings, chat messages, and AI behavior remained visual placeholders. Decision 022 adds saved-trip history. Settings, chat messages, and AI behavior remain placeholders.
-
-## 020 — Ephemeral browser-driven live navigation
-
-**Status:** Accepted
-
-**Decision:** Start continuous positioning only after the user selects **Start navigation**, using `watchPosition()` with high accuracy and stopping the watch on explicit end, permission denial, or component unmount. Project each validated sample onto the normalized route geometry to estimate route progress, remaining distance, proportional ETA, the next instruction, and completed legs. Treat three consecutive samples more than 60 metres from the route (or outside the reported accuracy radius) as sustained off-route travel. Reroute from the latest position no more than once every 20 seconds, abort in-flight work when navigation ends, and include only unvisited waypoints. Keep all samples and navigation state in memory.
-
-**Rationale:** Browser geolocation is the only required runtime capability and the existing authenticated routing service remains the single route authority. Requiring sustained deviation avoids reacting to ordinary GPS noise, while accuracy-aware thresholds, cooldowns, and abort signals limit provider traffic. The current provider-independent contract does not include maneuver coordinates, so progress maps cumulative leg and instruction distances proportionally onto route geometry; this is suitable for Stage 5 but is not lane-level guidance. A development-only simulator follows the same state path as GPS, with adjustable speed, allowing deterministic laptop demonstrations without shipping simulator controls in production.
-
-## 021 — Navigation camera, direction, and arrival
-
-**Status:** Accepted
-
-**Decision:** During navigation, draw the remaining route without fitting its bounds, and let position updates centre the camera on the moving marker. Show a directional arrow on that marker using the reported heading, or a bearing calculated from consecutive movement when heading is unavailable. Keep the previous direction when movement is too small to establish a new one. When route geometry overlaps itself, choose the nearby projection that continues from the previous progress. Detect intermediate-stop arrival from proximity or completed route legs, and detect destination arrival from proximity to the selected destination or to the end of the routed geometry after 98% of the route. The development wrong turn follows a route requested from the routing provider, and after rerouting the simulator follows the recalculated route.
-
-**Rationale:** Repeatedly fitting the remaining route fought the camera movement that follows the marker. Road snapping can place the end of a route away from the selected place, so arrival based only on the selected coordinates could leave navigation active at the route end. Overlapping inbound and outbound roads at a stop could otherwise match an earlier segment and make the remaining route grow again. Requesting the wrong-turn path from the routing provider keeps the simulated deviation on roads.
-
-## 022 — Explicit saved trips with idempotent confirmation
-
-**Status:** Accepted
-
-**Decision:** Save a calculated trip only through an explicit user action. Store ordered stops with the trip in one transaction. Give each confirmation a client-generated UUID stored as nullable `Trip.confirmationKey`, unique together with `userId`. Repeated requests with the same key return the existing trip, including when concurrent requests race on the unique constraint. Reopening a trip from History keeps that saved association. Allow completed and cancelled trips to return to `IN_PROGRESS` when navigation restarts, and reset later stop statuses for the new attempt. Persist visited intermediate stops while a trip is in progress. Require confirmation in the History panel before deletion. Scope every trip read, update, and deletion to the authenticated owner.
-
-**Rationale:** Explicit saving avoids storing routes the user only inspected. The unique confirmation key prevents duplicate records from retries and concurrent submissions without adding a separate idempotency service. Restarting the same saved trip avoids creating another history entry. The existing stop status values support recording intermediate-stop progress. Confirmation before deletion protects saved history from accidental removal.
-
-## 023 — Safe JSON API errors
-
-**Status:** Accepted
-
-**Decision:** Return JSON errors for unmatched `/api` routes, malformed or oversized request bodies, and unhandled failures. Return a generic message for unexpected errors and log only a fixed failure description. Catch failures in the trip-list handler and return a generic unavailable response.
-
-**Rationale:** Express otherwise returns HTML error pages that can include stack traces, source paths, and database details. Consistent JSON responses keep internal implementation details out of client responses.
+The backend suite uses a real, isolated PostgreSQL database. Controlled provider and model responses make failure cases repeatable. Separate live browser runs exercise map rendering and provider behavior. [Evaluation report](EVALUATION_REPORT.md)

@@ -95,6 +95,7 @@ function installApi(initialTrips: SavedTrip[] = []) {
             : [];
       return Promise.resolve(json({ locations }));
     }
+    if (url === "/api/conversations" && method === "GET") return Promise.resolve(json({ conversations: [], nextCursor: null }));
     if (url === "/api/routes/compute") return Promise.resolve(json({ route }));
     if (url === "/api/trips" && method === "POST") {
       const request = body as { confirmationKey: string };

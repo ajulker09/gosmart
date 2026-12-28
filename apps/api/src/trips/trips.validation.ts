@@ -17,6 +17,8 @@ export const createTripSchema = z
     totalDistanceMeters: finiteNumber.int().nonnegative(),
     estimatedDurationSeconds: finiteNumber.int().nonnegative(),
     stops: z.array(stopSchema).min(2).max(10),
+    arrivalDeadline: z.string().datetime().optional(),
+    constraints: z.unknown().optional(),
   })
   .superRefine((value, context) => {
     if (value.stops[0]?.type !== "ORIGIN") {

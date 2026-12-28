@@ -36,7 +36,10 @@ function renderApplication(path: string) {
 
 beforeEach(() => {
   fetchMock = vi.fn<typeof fetch>();
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/conversations"
+      ? Promise.resolve(jsonResponse({ conversations: [], nextCursor: null }))
+      : fetchMock(input, init));
 });
 
 describe("frontend authentication", () => {
